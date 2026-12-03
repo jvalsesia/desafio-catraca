@@ -1,2 +1,22 @@
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# Build outputs and dependencies
+/backend/target/
+target/
+/frontend/node_modules/
+node_modules/
+/frontend/dist/
+dist/
+*.tsbuildinfo
+coverage/
+
+# Environment files (the project needs none; never commit secrets)
+.env
+.env.*
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
