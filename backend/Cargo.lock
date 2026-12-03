@@ -733,7 +733,6 @@ dependencies = [
  "async-trait",
  "axum",
  "domain",
- "http-body-util",
  "serde",
  "serde_json",
  "sha2",

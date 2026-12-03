@@ -6,16 +6,20 @@
 
 mod config;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use axum::Router;
+use domain::system::SystemQueries;
+use infra::http::router::{HttpDeps, build_router};
 use infra::persistence::seed_runner::SqlSeedRunner;
+use infra::queries::system::pg_system_queries::PgSystemQueries;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
+use usecase::system::check_health::CheckHealthUseCase;
 
 use crate::config::{Command, Config};
 
@@ -55,8 +59,17 @@ async fn main() -> anyhow::Result<()> {
     serve(&config, pool).await
 }
 
-async fn serve(config: &Config, _pool: PgPool) -> anyhow::Result<()> {
-    let router = Router::new().layer(TraceLayer::new_for_http());
+async fn serve(config: &Config, pool: PgPool) -> anyhow::Result<()> {
+    // 4. Queries — as trait objects from here on
+    let system_queries: Arc<dyn SystemQueries> = Arc::new(PgSystemQueries::new(pool));
+
+    // 5. Use cases
+    let deps = HttpDeps {
+        check_health: Arc::new(CheckHealthUseCase::new(system_queries)),
+    };
+
+    // 6. HTTP
+    let router = build_router(&deps).layer(TraceLayer::new_for_http());
 
     let listener = TcpListener::bind(("0.0.0.0", config.port))
         .await
