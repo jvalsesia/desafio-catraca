@@ -10,15 +10,31 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use axum::middleware::from_fn_with_state;
+use domain::account::{
+    ClockGateway, PasswordHasherGateway, SessionRepository, SessionTokenGateway, UserRepository,
+};
 use domain::system::SystemQueries;
+use infra::gateway::argon2_password_hasher_gateway::Argon2PasswordHasherGateway;
+use infra::gateway::random_session_token_gateway::RandomSessionTokenGateway;
+use infra::gateway::system_clock_gateway::SystemClockGateway;
+use infra::http::middleware::auth::authenticate;
 use infra::http::router::{HttpDeps, build_router};
 use infra::persistence::seed_runner::SqlSeedRunner;
 use infra::queries::system::pg_system_queries::PgSystemQueries;
+use infra::repository::account::pg_session_repository::PgSessionRepository;
+use infra::repository::account::pg_user_repository::PgUserRepository;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
+use usecase::account::authenticate_account::AuthenticateAccountUseCase;
+use usecase::account::check_access_account::CheckAccessAccountUseCase;
+use usecase::account::get_current_account::GetCurrentAccountUseCase;
+use usecase::account::log_in_account::LogInAccountUseCase;
+use usecase::account::log_out_account::LogOutAccountUseCase;
+use usecase::account::sign_up_account::SignUpAccountUseCase;
 use usecase::system::check_health::CheckHealthUseCase;
 
 use crate::config::{Command, Config};
@@ -60,16 +76,53 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn serve(config: &Config, pool: PgPool) -> anyhow::Result<()> {
-    // 4. Queries — as trait objects from here on
-    let system_queries: Arc<dyn SystemQueries> = Arc::new(PgSystemQueries::new(pool));
+    // 4. Queries, repositories, gateways — as trait objects from here on
+    let system_queries: Arc<dyn SystemQueries> = Arc::new(PgSystemQueries::new(pool.clone()));
+    let users: Arc<dyn UserRepository> = Arc::new(PgUserRepository::new(pool.clone()));
+    let sessions: Arc<dyn SessionRepository> = Arc::new(PgSessionRepository::new(pool));
+    let hasher: Arc<dyn PasswordHasherGateway> = Arc::new(Argon2PasswordHasherGateway::new());
+    let tokens: Arc<dyn SessionTokenGateway> = Arc::new(RandomSessionTokenGateway::new());
+    let clock: Arc<dyn ClockGateway> = Arc::new(SystemClockGateway::new());
+    let ttl = config.session_ttl;
 
     // 5. Use cases
     let deps = HttpDeps {
         check_health: Arc::new(CheckHealthUseCase::new(system_queries)),
+        sign_up_account: Arc::new(SignUpAccountUseCase::new(
+            users.clone(),
+            sessions.clone(),
+            hasher.clone(),
+            tokens.clone(),
+            clock.clone(),
+            ttl,
+        )),
+        log_in_account: Arc::new(LogInAccountUseCase::new(
+            users.clone(),
+            sessions.clone(),
+            hasher,
+            tokens.clone(),
+            clock.clone(),
+            ttl,
+        )),
+        log_out_account: Arc::new(LogOutAccountUseCase::new(sessions.clone(), tokens.clone())),
+        authenticate_account: Arc::new(AuthenticateAccountUseCase::new(
+            users.clone(),
+            sessions,
+            tokens,
+            clock,
+            ttl,
+        )),
+        get_current_account: Arc::new(GetCurrentAccountUseCase::new(users)),
+        check_access_account: Arc::new(CheckAccessAccountUseCase::new()),
     };
 
     // 6. HTTP
-    let router = build_router(&deps).layer(TraceLayer::new_for_http());
+    let router = build_router(&deps)
+        .layer(from_fn_with_state(
+            deps.authenticate_account.clone(),
+            authenticate,
+        ))
+        .layer(TraceLayer::new_for_http());
 
     let listener = TcpListener::bind(("0.0.0.0", config.port))
         .await

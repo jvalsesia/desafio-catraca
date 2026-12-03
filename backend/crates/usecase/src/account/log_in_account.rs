@@ -6,6 +6,7 @@ use domain::account::{
     SessionToken, SessionTokenGateway, UserRepository,
 };
 use domain::shared::errors::AppError;
+use serde::Serialize;
 
 use super::get_current_account::UserOutput;
 
@@ -14,12 +15,15 @@ pub struct LogInAccountInput {
     pub password: String,
 }
 
-#[derive(Debug)]
+/// Serializes as `{"user":{…}}`: the session travels in the cookie only.
+#[derive(Debug, Serialize)]
 pub struct LogInAccountOutput {
     pub user: UserOutput,
     /// The secret for the session cookie.
+    #[serde(skip)]
     pub session_token: SessionToken,
     /// How long the session lasts without use.
+    #[serde(skip)]
     pub session_ttl: Duration,
 }
 

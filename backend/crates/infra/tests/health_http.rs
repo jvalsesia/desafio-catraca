@@ -1,7 +1,7 @@
 //! The HTTP router driven in memory with `tower::ServiceExt::oneshot`, over
 //! the in-memory fakes.
 
-use std::sync::Arc;
+mod support;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -10,17 +10,10 @@ use axum::routing::post;
 use domain::system::DatabaseStatus;
 use infra::http::error::HttpError;
 use infra::http::extract::ApiJson;
-use infra::http::router::{HttpDeps, build_router};
-use infra::queries::system::in_memory_system_queries::InMemorySystemQueries;
 use tower::ServiceExt;
-use usecase::system::check_health::CheckHealthUseCase;
 
 fn router(status: DatabaseStatus) -> Router {
-    let queries = Arc::new(InMemorySystemQueries::new(status));
-    let deps = HttpDeps {
-        check_health: Arc::new(CheckHealthUseCase::new(queries)),
-    };
-    build_router(&deps)
+    support::assemble(status).0
 }
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;

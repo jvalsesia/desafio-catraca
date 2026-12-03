@@ -28,6 +28,12 @@ pub struct GetCurrentAccountInput {
     pub actor: Actor,
 }
 
+/// `{"user":{…}}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GetCurrentAccountOutput {
+    pub user: UserOutput,
+}
+
 /// The account behind the current session.
 pub struct GetCurrentAccountUseCase {
     user_repo: Arc<dyn UserRepository>,
@@ -38,13 +44,18 @@ impl GetCurrentAccountUseCase {
         Self { user_repo }
     }
 
-    pub async fn execute(&self, input: GetCurrentAccountInput) -> Result<UserOutput, AppError> {
+    pub async fn execute(
+        &self,
+        input: GetCurrentAccountInput,
+    ) -> Result<GetCurrentAccountOutput, AppError> {
         let user = self
             .user_repo
             .find_by_id(input.actor.user_id())
             .await?
             .ok_or(AccountError::Unauthorized)?;
-        Ok(UserOutput::from(&user))
+        Ok(GetCurrentAccountOutput {
+            user: UserOutput::from(&user),
+        })
     }
 }
 
@@ -77,7 +88,8 @@ mod tests {
         let output = use_case
             .execute(GetCurrentAccountInput { actor })
             .await
-            .unwrap();
+            .unwrap()
+            .user;
 
         assert_eq!(output.id, user.id().to_string());
         assert_eq!(output.name, "Ana Souza");
