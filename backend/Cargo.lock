@@ -738,10 +738,12 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "thiserror",
  "tokio",
  "tower",
  "tracing",
  "usecase",
+ "uuid",
 ]
 
 [[package]]

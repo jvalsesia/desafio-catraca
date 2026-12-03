@@ -1,7 +1,7 @@
 //! Composition root: the only place that names concrete `infra` types.
 //!
 //! Wiring order is strictly top-down:
-//! config → infrastructure clients → (migrations, seed) → queries →
+//! config → infrastructure clients → migrations → seed → queries →
 //! use cases → HTTP.
 
 mod config;
@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use axum::Router;
+use infra::persistence::seed_runner::SqlSeedRunner;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
@@ -36,8 +37,18 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("cannot connect to the database")?;
 
+    // 3. Schema (embedded, forward-only) and seed data (every start)
+    sqlx::migrate!("../../migrations")
+        .run(&pool)
+        .await
+        .context("cannot run migrations")?;
+    let report = SqlSeedRunner::new(pool.clone(), config.seeds_dir.clone())
+        .run()
+        .await
+        .context("seed failed")?;
+    tracing::info!(files = ?report.files_run, "seed finished");
+
     if config.command == Command::Seed {
-        tracing::info!("seed finished");
         return Ok(());
     }
 
