@@ -43,10 +43,26 @@ skip_stage() {
 run_stage shellcheck shellcheck -x scripts/*.sh scripts/lib/*.sh
 
 # ── Backend ──────────────────────────────────────────────────────────────────
+# Cargo decides freshness by file mtime, and CARGO_TARGET_DIR is a volume
+# shared by every checkout (branches, worktrees). Build from a copy whose files
+# all carry the current time, so a stale artifact can never pass for fresh.
+BACKEND_BUILD_DIR="${BACKEND_BUILD_DIR:-/build/backend}"
+prepare_backend() {
+  rm -rf "${BACKEND_BUILD_DIR}" && mkdir -p "${BACKEND_BUILD_DIR}" || return 1
+  tar -C "${WORKSPACE}/backend" --exclude=./target -cf - . |
+    tar -C "${BACKEND_BUILD_DIR}" -m -xf -
+}
+
 run_stage rustfmt cargo fmt --manifest-path backend/Cargo.toml --all -- --check
-run_stage clippy cargo clippy --manifest-path backend/Cargo.toml --workspace --all-targets --locked -- -D warnings
 run_stage architecture node tools/check-architecture-rust.mjs --cwd=backend
-run_stage backend-tests cargo test --manifest-path backend/Cargo.toml --workspace --locked
+printf '\n==> [backend-setup] copying backend/ to %s\n' "${BACKEND_BUILD_DIR}"
+if prepare_backend; then
+  run_stage clippy cargo clippy --manifest-path "${BACKEND_BUILD_DIR}/Cargo.toml" --workspace --all-targets --locked -- -D warnings
+  run_stage backend-tests cargo test --manifest-path "${BACKEND_BUILD_DIR}/Cargo.toml" --workspace --locked
+else
+  skip_stage clippy "backend sources could not be copied"
+  skip_stage backend-tests "backend sources could not be copied"
+fi
 
 # ── Frontend ─────────────────────────────────────────────────────────────────
 # Work on a container-local copy so the host tree never gets root-owned
@@ -55,7 +71,9 @@ prepare_frontend() {
   mkdir -p "${FRONTEND_BUILD_DIR}/node_modules" || return 1
   find "${FRONTEND_BUILD_DIR}" -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} + || return 1
   tar -C "${WORKSPACE}/frontend" --exclude=./node_modules --exclude=./dist -cf - . |
-    tar -C "${FRONTEND_BUILD_DIR}" -xf - || return 1
+    tar -C "${FRONTEND_BUILD_DIR}" -m -xf - || return 1
+  # Incremental TypeScript state must not outlive the checkout it came from.
+  rm -rf "${FRONTEND_BUILD_DIR}/node_modules/.tmp" "${FRONTEND_BUILD_DIR}/node_modules/.vite"
   local lock_hash stamp="${FRONTEND_BUILD_DIR}/node_modules/.catraca-lock-hash"
   lock_hash="$(sha256sum "${FRONTEND_BUILD_DIR}/package-lock.json" | cut -d' ' -f1)"
   if [[ ! -f "${stamp}" || "$(cat "${stamp}")" != "${lock_hash}" ]]; then

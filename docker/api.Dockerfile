@@ -11,9 +11,13 @@ ARG RUST_VERSION
 ENV RUSTUP_TOOLCHAIN=${RUST_VERSION}
 WORKDIR /src
 COPY backend/ ./
+# Cargo judges freshness by mtime and the target cache is shared across
+# checkouts: stamp the sources with the build time so a stale artifact from
+# another branch or worktree is never reused.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p app \
+    find crates migrations seeds -type f -exec touch {} + \
+    && cargo build --release --locked -p app \
     && cp target/release/catraca-api /catraca-api
 
 FROM debian:bookworm-slim AS runtime
