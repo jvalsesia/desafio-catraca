@@ -1,8 +1,9 @@
 import { Link, Outlet } from "react-router";
+import { AuthNav } from "./AuthNav";
 
 /**
- * Application shell: header with the brand link and a right-side slot for
- * the account links (filled by F02), then the current page.
+ * Application shell: header with the brand link and the account links on the
+ * right, then the current page.
  */
 export function AppLayout() {
   return (
@@ -11,7 +12,9 @@ export function AppLayout() {
         <Link to="/" className="brand">
           Catraca
         </Link>
-        <nav className="app-header-slot" aria-label="Conta" data-slot="auth" />
+        <nav className="app-header-slot" aria-label="Conta" data-slot="auth">
+          <AuthNav />
+        </nav>
       </header>
       <main className="app-main">
         <Outlet />
