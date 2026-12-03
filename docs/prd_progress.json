@@ -8,13 +8,13 @@
       "priority": 1,
       "wave": 1,
       "dependencies": [],
-      "status": "pending",
+      "status": "done",
       "cycles": 0,
       "failure_reason": null,
-      "report_path": null,
-      "started_at": null,
-      "updated_at": "2026-12-03T17:06:37Z",
-      "completed_at": null
+      "report_path": "docs/F01-foundation-and-harness/eval-report-2026-12-03T18-03-37Z.md",
+      "started_at": "2026-12-03T17:40:55Z",
+      "updated_at": "2026-12-03T18:14:39Z",
+      "completed_at": "2026-12-03T18:14:39Z"
     },
     "F02": {
       "name": "Accounts and Access",

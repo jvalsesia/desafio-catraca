@@ -1,0 +1,15 @@
+# Keep build contexts small and free of host build outputs.
+.git
+graft
+**/target
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+.env
+.env.*
+docs
+*.md
+!backend/**/*.md
+.idea
+.vscode
