@@ -1,0 +1,128 @@
+# AGENTS.md
+
+Entry point for every agent (and human) working on **Catraca**, a ticketing MVP for small events: storefront, participant purchases, organizer area (events, check-in, dashboard) and a partner API. Read this file first. `README.md` is the Portuguese human-facing version of the same commands.
+
+## Commands
+
+Run from the repository root. Host prerequisites: Docker (Compose v2), Git, Bash, Node.js LTS. Nothing else is needed: no `npm install`, no `.env`, no secret.
+
+| Action | Command | What it does |
+|---|---|---|
+| Start | `./scripts/up.sh` | Builds the images, starts `db`, `api` and `web`, waits until all are healthy (migrations applied, seed loaded) and prints `Catraca is up` with the addresses. Port: `CATRACA_PORT` (default `3000`). |
+| Stop | `./scripts/down.sh` | Removes every container and the network created by start and gates. Keeps the database volume; `./scripts/down.sh --volumes` also wipes it. |
+| Gates | `./scripts/gates.sh` | Runs every quality gate in a container against the working tree, with a throwaway Postgres: shellcheck, rustfmt, clippy, architecture, backend-tests, frontend-lint, frontend-typecheck, frontend-tests. Exits non-zero and names every failed stage. |
+
+Other useful commands:
+- Re-run the seed against a running stack: `docker compose exec api catraca-api seed`
+- Inspect the database: `docker compose exec db psql -U catraca -d catraca`
+- Frontend dev server (optional, hot reload against the running stack): `cd frontend && npm install && npm run dev`
+
+Addresses after start: `$WEB` = `$API` = `http://localhost:3000`. nginx is the only published port; it serves the SPA and proxies `/api/*` and `/health` to the backend.
+
+## Stack and layout
+
+- **Backend:** Rust (edition 2024, toolchain pinned in `backend/rust-toolchain.toml`), axum 0.8, tokio, sqlx 0.8 with runtime-checked queries (no `query!` macros, no `.sqlx/` cache), PostgreSQL 16.
+- **Frontend:** React 19 + Vite + TypeScript (strict), React Router, Vitest + Testing Library, ESLint. Built into static files served by nginx.
+- **Environment:** Docker Compose project `catraca` (`compose.yaml`); services `db`, `api`, `web`; profile `gates` adds `test-db` and `gates`. Timezone `America/Sao_Paulo` everywhere.
+
+```
+backend/                     Cargo workspace (clean architecture, one crate per layer)
+  crates/domain/             entities, value objects, ports (traits), AppError — no I/O
+  crates/usecase/            one use case per file — orchestration only
+  crates/infra/              http/ (router, error mapper, handlers), queries/, repository/, persistence/ (seed runner)
+  crates/app/                main.rs (composition root, `serve` / `seed`) + config.rs (only env reader)
+  migrations/                forward-only SQL migrations, embedded in the binary
+  seeds/                     idempotent SQL seed files, run on every start
+frontend/src/
+  App.tsx                    route table — the single place where pages are registered
+  layout/AppLayout.tsx       header ("Catraca" link + auth slot) and <Outlet/>
+  pages/                     one component per page
+  api/client.ts              shared fetch client; throws ApiError { status, code }
+  format/                    formatBRL, parseBRLInput, formatDateTime (pt-BR, America/Sao_Paulo)
+docker/                      api / web / gates Dockerfiles, nginx.conf
+scripts/                     up.sh, down.sh, gates.sh, gates-inner.sh, lib/common.sh
+tools/                       check-architecture-rust.mjs (vendored architecture gate)
+docs/                        PRD, project state file, one folder per feature
+```
+
+## Backend architecture rules (condensed from `ironclad:clean-arch`)
+
+Dependency rule: `domain` ← `usecase` ← `infra` ← `app`. Cargo enforces it: a crate cannot import a layer it does not list.
+
+1. Three layers plus the composition root; arrows point inward only.
+2. The environment (and the command line) is read only in `crates/app/src/config.rs`.
+3. Feature folders are mirrored across `domain/`, `usecase/`, `infra/{http,queries,repository}/`, flat inside.
+4. `mod.rs` / `lib.rs` are facades: module declarations and named re-exports only.
+5. `domain/src/shared/` is a closed whitelist: `id.rs`, `errors.rs`, `pagination.rs`, `unit_of_work.rs`, `event.rs`.
+6. Entities are rich: private fields, `create` + `restore`, methods named after business operations, no setters.
+7. Value objects validate themselves (`create`), have private fields and `from_trusted` for rehydration.
+8. IDs are generated in the domain (`Id::<T>::generate()`), phantom-typed per aggregate.
+9. `domain` and `usecase` never use I/O crates (`sqlx`, `axum`, `tokio`, `std::fs`, …).
+10. One `pub struct <Action><Feature>UseCase` per file, public API `new` + `execute` only.
+11. Dependencies are injected through constructors as `Arc<dyn Port>`; no globals.
+12. Use cases never validate shape nor hold business invariants; they only orchestrate and check rules that need queried state.
+13. CQRS-lite: `FeatureRepository` for writes (returns entities), `FeatureQueries` for reads (returns read models).
+14. Repository contract: `find_by_id`, `save` (upsert), `delete`; missing row is `Ok(None)`.
+15. Repositories return entities; row mapping lives in `<feature>_row.rs`.
+16. One `pub async fn <action>_<feature>_handler` per file, `?` only; status codes exist only in `infra/src/http/error.rs`.
+17. Entities and value objects are never serialized; use cases map them to Output DTOs.
+18. Authentication in middleware, authorization in the use case.
+19. Self-audit before declaring done: run the gates. Never `--no-verify`, never `#[allow(..)]` to silence a gate.
+
+Every repository / queries implementation has an in-memory fake next to it (`in_memory_<feature>_*.rs`), used by use case tests. `anyhow` is allowed only in `app`.
+
+**Gates** (all run by `./scripts/gates.sh`): `shellcheck`, `rustfmt` (`cargo fmt --check`), `clippy` (`-D warnings`), `architecture` (`node tools/check-architecture-rust.mjs --cwd=backend`), `backend-tests` (`cargo test --workspace` against `test-db`), `frontend-lint`, `frontend-typecheck`, `frontend-tests`.
+
+## Product rules (R01–R13 summary)
+
+Full text: `project-intent.txt` (founder brief) and `docs/prd.md`.
+
+- **R01** — An event has name, start date/time, venue, capacity (integer ≥ 1) and price (reais, > 0); the start must be in the future when creating and editing.
+- **R02** — Every event is born as a draft; only published, non-cancelled events appear on the storefront and the partner API and accept purchases.
+- **R03** — Capacity can never drop below occupied seats; a price change applies only to purchases made after it.
+- **R04** — Each event has its own management page URL where the organizer edits, publishes, cancels, checks in and sees the dashboard.
+- **R05** — Occupied seats = pending + confirmed tickets; available seats = capacity − occupied (0 for a cancelled event).
+- **R06** — Each purchase is one ticket (storefront or partner API), born pending, occupying a seat, answered without waiting for the gateway.
+- **R07** — With no available seat the purchase is refused ("Ingressos esgotados" / `sold_out`); occupied seats never exceed capacity, even under concurrent purchases.
+- **R08** — Gateway approval confirms the ticket; refusal declines it and frees the seat.
+- **R09** — Each ticket has a unique code used at check-in; "Meus ingressos" shows event, status and code of each ticket the participant bought.
+- **R10** — Check-in message is the first true of: "Ingresso inválido para este evento", "Evento cancelado", "Ingresso não confirmado", "Ingresso já utilizado", "Entrada liberada".
+- **R11** — Cancelling a published event is irreversible; within 10 s confirmed tickets become refunded and pending become cancelled; late gateway answers change nothing.
+- **R12** — The management page dashboard shows Confirmados, Pendentes, Check-ins, Vagas disponíveis, Receita (price paid of confirmed tickets) and Estornados, across both channels.
+- **R13** — In the organizer area each organizer sees and operates only their own events (also by direct URL); participants and visitors have no access.
+
+**Ticket status vocabulary** (API value → UI label):
+
+| API value | UI label | When |
+|---|---|---|
+| `pending` | pendente | purchase created, waiting for the gateway |
+| `confirmed` | confirmado | gateway approved |
+| `declined` | recusado | gateway refused |
+| `cancelled` | cancelado | was pending when the event was cancelled |
+| `refunded` | estornado | was confirmed when the event was cancelled |
+
+Check-in is not a status: it is the separate `checkedIn` flag.
+
+## Project conventions
+
+- **Migrations:** `backend/migrations/<YYYYMMDDHHMMSS>_<fNN>_<description>.sql` (e.g. `20261203120000_f01_foundation.sql`). Forward-only, embedded with `sqlx::migrate!` and applied by the `api` binary on every start. Never edit a committed migration; add a new one.
+- **Seeds:** `backend/seeds/<NNN>_<fNN>_<description>.sql`, run on every start (and by `catraca-api seed`) in lexical order, each file in its own transaction, recorded in `seed_history`. Files must be idempotent (`ON CONFLICT … DO UPDATE/NOTHING`, upsert by natural key) and must respect domain invariants themselves. Number ranges per feature: `000–009` F01, `020–029` F02, `030–039` F03, … (`<F-number>0`–`<F-number>9`). Precomputed password hashes are allowed.
+- **API error envelope:** every JSON error is `{"error":"<snake_case_code>"}`. Status codes are chosen only in `backend/crates/infra/src/http/error.rs` (`HttpError`). Malformed JSON bodies through `ApiJson` → `422 {"error":"invalid_request"}`. Unknown routes → `404 {"error":"not_found"}`. Health: `GET /health` → `200 {"status":"ok"}` or `503 {"error":"unavailable"}`.
+- **Registering backend routes:** add the use case to `HttpDeps` and one `.merge(<feature>_routes(deps))` line in `backend/crates/infra/src/http/router.rs`; wire it in `crates/app/src/main.rs`.
+- **Shared frontend modules (reuse, do not duplicate):** `frontend/src/api/client.ts` (`apiGet`/`apiPost`/`apiPut`/`apiPatch`/`apiDelete`, `ApiError { status, code }`, `credentials: "same-origin"`), `frontend/src/format/money.ts` (`formatBRL(cents)` → `R$ 1.234,56`, `parseBRLInput("100,00")` → `10000`), `frontend/src/format/datetime.ts` (`formatDateTime(iso)` → `05/12/2026 21:00` in `America/Sao_Paulo`). Pages are registered only in the route table of `frontend/src/App.tsx` (keep `*` last); account links go in the header slot of `frontend/src/layout/AppLayout.tsx`.
+- **Tests:** Rust unit tests co-located (`#[cfg(test)] mod tests` last in the file); integration tests in `backend/crates/<crate>/tests/*.rs` with `#[sqlx::test(migrations = "../../migrations")]`; frontend tests co-located as `*.test.ts(x)` with setup in `frontend/src/test/setup.ts`. No mocking library in Rust: use the in-memory fakes in `infra`. Test-only configuration lives on the `gates` service in `compose.yaml` (no `.env.test`).
+- **Configuration:** every runtime setting is inline or has a default in `compose.yaml`; no `.env` file is read or committed. The payment gateway is the built-in simulator (default and only mode).
+- **Branches:** one feature per branch (`feat/F<NN>-<slug>`), merged into `main` by PR. The parallel wave runs in separate branches/worktrees at the same time.
+- **Evaluation:** whoever implements a feature does not evaluate it. Each evaluation writes a new `docs/F<NN>-<slug>/eval-report-<timestamp>.md`; a committed report is never edited — a failed item goes back to fixing and produces a new report. `docs/prd_progress.json` must match reality.
+
+## Artifact map
+
+| Artifact | Location |
+|---|---|
+| Founder brief | `project-intent.txt` |
+| PRD (features, Consumes/Provides, dependency graph, waves, acceptance criteria, out of scope) | `docs/prd.md` |
+| Project state file (status and latest evaluation report per feature) | `docs/prd_progress.json` |
+| Per-feature folder | `docs/F<NN>-<name>/` holding `spec.md`, `plan.md`, `contract.md` and the evaluation reports `eval-report-<timestamp>.md` (e.g. `docs/F01-foundation-and-harness/`) |
+| Human entry point (pt-BR): how to run, addresses, credentials, decisions, delivery rules | `README.md` |
+| Agent entry point | `AGENTS.md` (this file); `CLAUDE.md` points here |
+| Environment | `compose.yaml`, `docker/`, `scripts/` |
