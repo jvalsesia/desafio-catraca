@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::http::StatusCode;
@@ -7,8 +9,9 @@ use serde::Serialize;
 
 /// Central error mapper — the only place that knows about status codes.
 ///
-/// Every error leaves the API as `{"error":"<snake_case_code>"}`. Handlers
-/// return `Result<_, HttpError>` and use `?`; they never pick a status.
+/// Every error leaves the API as `{"error":"<snake_case_code>"}`; a validation
+/// failure adds `"fields":{"<field>":"<code>"}`. Handlers return
+/// `Result<_, HttpError>` and use `?`; they never pick a status.
 #[derive(Debug)]
 pub enum HttpError {
     /// The request did not have the expected shape (malformed JSON, missing
@@ -38,6 +41,8 @@ impl From<QueryRejection> for HttpError {
 #[derive(Serialize)]
 struct ErrorBody {
     error: &'static str,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    fields: BTreeMap<&'static str, &'static str>,
 }
 
 const fn status_of(kind: ErrorKind) -> StatusCode {
@@ -54,10 +59,14 @@ const fn status_of(kind: ErrorKind) -> StatusCode {
 
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
-        let (status, code) = match self {
+        let (status, body) = match self {
             Self::InvalidRequest(detail) => {
                 tracing::debug!(detail = %detail, "invalid request");
-                (StatusCode::UNPROCESSABLE_ENTITY, "invalid_request")
+                let body = ErrorBody {
+                    error: "invalid_request",
+                    fields: BTreeMap::new(),
+                };
+                (StatusCode::UNPROCESSABLE_ENTITY, body)
             }
             Self::App(err) => {
                 match err.kind() {
@@ -66,10 +75,14 @@ impl IntoResponse for HttpError {
                     ErrorKind::Unavailable => tracing::warn!(error = %err, "unavailable"),
                     _ => {}
                 }
-                (status_of(err.kind()), err.code())
+                let body = ErrorBody {
+                    error: err.code(),
+                    fields: err.fields().iter().copied().collect(),
+                };
+                (status_of(err.kind()), body)
             }
         };
-        (status, Json(ErrorBody { error: code })).into_response()
+        (status, Json(body)).into_response()
     }
 }
 
@@ -118,6 +131,31 @@ mod tests {
             assert_eq!(status, expected, "{kind:?}");
             assert_eq!(body, format!(r#"{{"error":"{code}"}}"#), "{kind:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn validation_error_maps_to_422_with_fields() {
+        let err = AppError::validation(vec![
+            ("password", "password_too_short"),
+            ("email", "invalid_email"),
+        ]);
+        let (status, body) = render(err.into()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            body,
+            r#"{"error":"validation_failed","fields":{"email":"invalid_email","password":"password_too_short"}}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn access_errors_keep_the_plain_envelope() {
+        let (status, body) = render(AppError::unauthorized().into()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body, r#"{"error":"unauthorized"}"#);
+
+        let (status, body) = render(AppError::forbidden().into()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body, r#"{"error":"forbidden"}"#);
     }
 
     #[tokio::test]
