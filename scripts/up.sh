@@ -3,7 +3,7 @@
 # healthy (migrations applied, seed loaded) and prints the addresses.
 # Usage: ./scripts/up.sh            (port: CATRACA_PORT, default 3000)
 
-# shellcheck source=lib/common.sh
+# shellcheck source-path=SCRIPTDIR source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 readonly PORT="${CATRACA_PORT:-3000}"

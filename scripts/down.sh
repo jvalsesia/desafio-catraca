@@ -3,7 +3,7 @@
 # gates.sh. Data volumes are kept unless --volumes is given.
 # Usage: ./scripts/down.sh [--volumes]
 
-# shellcheck source=lib/common.sh
+# shellcheck source-path=SCRIPTDIR source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 extra_args=()
