@@ -1,13 +1,18 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { createBrowserRouter, RouterProvider } from "react-router";
+import { routes } from "./App";
+import "./styles.css";
 
 const container = document.getElementById("root");
 if (!container) {
   throw new Error("Root element #root not found");
 }
 
+const router = createBrowserRouter(routes);
+
 createRoot(container).render(
   <StrictMode>
-    <h1>Catraca</h1>
+    <RouterProvider router={router} />
   </StrictMode>,
 );
