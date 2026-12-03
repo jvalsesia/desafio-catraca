@@ -1,0 +1,27 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The binary is `catraca-api` (spec D11): `serve` (default) and `seed`.
+[[bin]]
+name = "catraca-api"
+path = "src/main.rs"
+
+# The composition root is the only crate that may depend on everything.
+[dependencies]
+domain.workspace = true
+usecase.workspace = true
+infra.workspace = true
+
+anyhow.workspace = true
+axum.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
