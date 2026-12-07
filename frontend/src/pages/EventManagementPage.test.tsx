@@ -20,6 +20,8 @@ const draft: OrganizerEvent = {
   status: "draft",
   createdAt: "2026-12-03T15:04:05-03:00",
   cancelledAt: null,
+  occupiedSeats: 0,
+  availableSeats: 2,
 };
 const published: OrganizerEvent = { ...draft, status: "published" };
 const cancelled: OrganizerEvent = {
@@ -149,6 +151,38 @@ describe("EventManagementPage", () => {
         }),
       }),
     );
+  });
+
+  it("shows the capacity message with the occupied seats next to Lotação", async () => {
+    const stored = { ...published, capacity: 5, occupiedSeats: 3, availableSeats: 2 };
+    const { fetchMock } = open(stored, {
+      answers: {
+        [`PUT ${API}`]: {
+          status: 422,
+          body: {
+            error: "validation_failed",
+            fields: { capacity: "capacity_below_occupied" },
+            occupiedSeats: 3,
+          },
+        },
+      },
+    });
+
+    const capacity = await screen.findByLabelText("Lotação");
+    await userEvent.clear(capacity);
+    await userEvent.type(capacity, "2");
+    await userEvent.click(screen.getByRole("button", { name: "Salvar alterações" }));
+
+    const message = await screen.findByText(
+      "A lotação não pode ser menor que as vagas ocupadas (3)",
+    );
+    expect(message).toBeInTheDocument();
+    expect(capacity).toHaveAccessibleDescription(
+      "A lotação não pode ser menor que as vagas ocupadas (3)",
+    );
+    expect(screen.getByText("Lotação: 5")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(API, expect.objectContaining({ method: "PUT" }));
   });
 
   it("shows the conflict message of an edit that came too late", async () => {

@@ -4,6 +4,7 @@ use domain::account::{Actor, ClockGateway};
 use domain::event::{EventError, EventId, EventRepository};
 use domain::shared::errors::AppError;
 use domain::shared::unit_of_work::UnitOfWork;
+use domain::ticket::TicketRepository;
 
 use super::get_owned_event::OwnedEventOutput;
 
@@ -13,10 +14,11 @@ pub struct PublishEventInput {
     pub event_id: String,
 }
 
-/// Puts one of the actor's drafts on sale, under its lock.
+/// Puts one of the actor's drafts on sale, under its lock, and shows its seats.
 pub struct PublishEventUseCase {
     unit_of_work: Arc<dyn UnitOfWork>,
     event_repo: Arc<dyn EventRepository>,
+    ticket_repo: Arc<dyn TicketRepository>,
     clock: Arc<dyn ClockGateway>,
 }
 
@@ -24,11 +26,13 @@ impl PublishEventUseCase {
     pub fn new(
         unit_of_work: Arc<dyn UnitOfWork>,
         event_repo: Arc<dyn EventRepository>,
+        ticket_repo: Arc<dyn TicketRepository>,
         clock: Arc<dyn ClockGateway>,
     ) -> Self {
         Self {
             unit_of_work,
             event_repo,
+            ticket_repo,
             clock,
         }
     }
@@ -46,10 +50,14 @@ impl PublishEventUseCase {
             .ok_or(EventError::NotFound)?;
         event.publish(self.clock.now())?;
         self.event_repo.save(tx.as_mut(), &event).await?;
+        let occupied = self
+            .ticket_repo
+            .occupied_seats(tx.as_mut(), event.id())
+            .await?;
         tx.commit().await?;
 
         Ok(OwnedEventOutput {
-            event: (&event).into(),
+            event: (&event, occupied).into(),
         })
     }
 }
@@ -64,6 +72,7 @@ mod tests {
     use infra::gateway::fixed_clock_gateway::FixedClockGateway;
     use infra::persistence::in_memory_unit_of_work::InMemoryUnitOfWork;
     use infra::repository::event::in_memory_event_repository::InMemoryEventRepository;
+    use infra::repository::ticket::in_memory_ticket_repository::InMemoryTicketRepository;
 
     use super::*;
 
@@ -86,6 +95,7 @@ mod tests {
         let use_case = PublishEventUseCase::new(
             uow,
             events.clone(),
+            Arc::new(InMemoryTicketRepository::new()),
             Arc::new(FixedClockGateway::starting_now()),
         );
 
@@ -99,6 +109,7 @@ mod tests {
             .event;
 
         assert_eq!(output.status, "published");
+        assert_eq!((output.occupied_seats, output.available_seats), (0, 2));
         let saved = events.find_by_id(event.id()).await.unwrap().unwrap();
         assert_eq!(saved.status(), EventStatus::Published);
     }

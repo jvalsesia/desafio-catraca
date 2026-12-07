@@ -18,9 +18,19 @@ describe("eventMessageFor", () => {
     ["event_already_published", "Evento já publicado"],
     ["event_not_published", "Somente eventos publicados podem ser cancelados"],
     ["event_not_found", "Evento não encontrado"],
+    ["capacity_below_occupied", "A lotação não pode ser menor que as vagas ocupadas"],
     ["invalid_request", "Não foi possível concluir. Tente novamente."],
     ["internal_error", "Não foi possível concluir. Tente novamente."],
   ])("%s", (code, message) => {
     expect(eventMessageFor(code)).toBe(message);
+  });
+
+  it("capacity_below_occupied message includes N", () => {
+    expect(eventMessageFor("capacity_below_occupied", { occupiedSeats: 3 })).toBe(
+      "A lotação não pode ser menor que as vagas ocupadas (3)",
+    );
+    expect(eventMessageFor("event_cancelled", { occupiedSeats: 3 })).toBe(
+      "Evento cancelado não pode ser alterado",
+    );
   });
 });

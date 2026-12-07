@@ -4,6 +4,7 @@ use domain::account::{Actor, ClockGateway};
 use domain::event::{Event, EventDetails, EventRepository, RawEventDetails};
 use domain::shared::errors::AppError;
 use domain::shared::unit_of_work::UnitOfWork;
+use domain::ticket::OccupiedSeats;
 
 use super::get_owned_event::OwnedEventOutput;
 
@@ -43,7 +44,7 @@ impl CreateEventUseCase {
         tx.commit().await?;
 
         Ok(OwnedEventOutput {
-            event: (&event).into(),
+            event: (&event, OccupiedSeats::none()).into(),
         })
     }
 }

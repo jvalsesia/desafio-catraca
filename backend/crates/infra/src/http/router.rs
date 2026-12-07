@@ -15,6 +15,7 @@ use usecase::event::get_owned_event::GetOwnedEventUseCase;
 use usecase::event::list_owned_events::ListOwnedEventsUseCase;
 use usecase::event::publish_event::PublishEventUseCase;
 use usecase::system::check_health::CheckHealthUseCase;
+use usecase::ticket::purchase_ticket::PurchaseTicketUseCase;
 
 use super::account::account_routes::account_routes;
 use super::error::HttpError;
@@ -38,6 +39,9 @@ pub struct HttpDeps {
     pub cancel_event: Arc<CancelEventUseCase>,
     pub get_owned_event: Arc<GetOwnedEventUseCase>,
     pub list_owned_events: Arc<ListOwnedEventsUseCase>,
+    /// The one purchase operation: the storefront and the partner API each add
+    /// their route and call it.
+    pub purchase_ticket: Arc<PurchaseTicketUseCase>,
 }
 
 /// Merges every feature's routes. Later features add one `.merge(..)` line.

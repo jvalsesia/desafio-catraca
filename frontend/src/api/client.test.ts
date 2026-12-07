@@ -41,6 +41,26 @@ describe("api client", () => {
     expect((error as ApiError).fields).toEqual({ email: "invalid_email" });
   });
 
+  it("ApiError carries numeric params", async () => {
+    stubFetch(
+      422,
+      '{"error":"validation_failed","fields":{"capacity":"capacity_below_occupied"},"occupiedSeats":3}',
+    );
+
+    const error = await apiPost("/api/organizer/events/evt_x", {}).catch((e: unknown) => e);
+
+    expect((error as ApiError).fields).toEqual({ capacity: "capacity_below_occupied" });
+    expect((error as ApiError).params).toEqual({ occupiedSeats: 3 });
+  });
+
+  it("leaves params undefined when the body has no numeric member", async () => {
+    stubFetch(422, '{"error":"validation_failed","fields":{"email":"invalid_email"},"note":"x"}');
+
+    const error = await apiPost("/api/auth/signup", {}).catch((e: unknown) => e);
+
+    expect((error as ApiError).params).toBeUndefined();
+  });
+
   it("leaves fields undefined for other errors", async () => {
     stubFetch(409, '{"error":"email_taken"}');
 

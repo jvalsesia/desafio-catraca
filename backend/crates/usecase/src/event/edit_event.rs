@@ -4,6 +4,7 @@ use domain::account::{Actor, ClockGateway};
 use domain::event::{EventDetails, EventError, EventId, EventRepository, RawEventDetails};
 use domain::shared::errors::AppError;
 use domain::shared::unit_of_work::UnitOfWork;
+use domain::ticket::TicketRepository;
 
 use super::get_owned_event::OwnedEventOutput;
 
@@ -14,10 +15,12 @@ pub struct EditEventInput {
     pub details: RawEventDetails,
 }
 
-/// Replaces the fields of one of the actor's events, under its lock.
+/// Replaces the fields of one of the actor's events, under its lock. The
+/// capacity may not drop below the seats that tickets occupy.
 pub struct EditEventUseCase {
     unit_of_work: Arc<dyn UnitOfWork>,
     event_repo: Arc<dyn EventRepository>,
+    ticket_repo: Arc<dyn TicketRepository>,
     clock: Arc<dyn ClockGateway>,
 }
 
@@ -25,11 +28,13 @@ impl EditEventUseCase {
     pub fn new(
         unit_of_work: Arc<dyn UnitOfWork>,
         event_repo: Arc<dyn EventRepository>,
+        ticket_repo: Arc<dyn TicketRepository>,
         clock: Arc<dyn ClockGateway>,
     ) -> Self {
         Self {
             unit_of_work,
             event_repo,
+            ticket_repo,
             clock,
         }
     }
@@ -50,13 +55,18 @@ impl EditEventUseCase {
         let now = self.clock.now();
         let details = EventDetails::create(input.details, now)?;
         event.edit(details, now)?;
-        // The new capacity must be checked against the occupied seats here,
-        // in this transaction, before saving (ticketing).
+        // Purchases hold this same event lock, so the count cannot grow between
+        // here and the commit.
+        let occupied = self
+            .ticket_repo
+            .occupied_seats(tx.as_mut(), event.id())
+            .await?;
+        occupied.check_capacity(event.capacity())?;
         self.event_repo.save(tx.as_mut(), &event).await?;
         tx.commit().await?;
 
         Ok(OwnedEventOutput {
-            event: (&event).into(),
+            event: (&event, occupied).into(),
         })
     }
 }
@@ -66,14 +76,18 @@ mod tests {
     use chrono::Utc;
     use domain::account::{Role, UserId};
     use domain::event::{Capacity, Event, EventName, Price, StartsAt, Venue};
+    use domain::ticket::{Buyer, Purchase, Ticket, TicketCode, TicketId, TicketStatus};
     use infra::gateway::fixed_clock_gateway::FixedClockGateway;
     use infra::persistence::in_memory_unit_of_work::InMemoryUnitOfWork;
     use infra::repository::event::in_memory_event_repository::InMemoryEventRepository;
+    use infra::repository::ticket::in_memory_ticket_repository::InMemoryTicketRepository;
 
     use super::*;
 
     struct Fixture {
         events: Arc<InMemoryEventRepository>,
+        tickets: Arc<InMemoryTicketRepository>,
+        uow: Arc<InMemoryUnitOfWork>,
         use_case: EditEventUseCase,
         owner: UserId,
         event: Event,
@@ -82,6 +96,7 @@ mod tests {
     /// A use case over one stored event, cancelled or still a draft.
     async fn fixture(cancelled: bool) -> Fixture {
         let events = Arc::new(InMemoryEventRepository::new());
+        let tickets = Arc::new(InMemoryTicketRepository::new());
         let uow = Arc::new(InMemoryUnitOfWork::new());
         let owner = UserId::generate();
         let details = EventDetails::from_trusted(
@@ -100,15 +115,40 @@ mod tests {
         events.save(tx.as_mut(), &event).await.unwrap();
         tx.commit().await.unwrap();
         let use_case = EditEventUseCase::new(
-            uow,
+            uow.clone(),
             events.clone(),
+            tickets.clone(),
             Arc::new(FixedClockGateway::starting_now()),
         );
         Fixture {
             events,
+            tickets,
+            uow,
             use_case,
             owner,
             event,
+        }
+    }
+
+    impl Fixture {
+        /// Stores one ticket of the event in `status`.
+        async fn ticket(&self, status: TicketStatus) {
+            let purchase = Purchase::create(
+                self.event.id().clone(),
+                Buyer::Participant(UserId::generate()),
+                Price::from_trusted(10_000),
+                Utc::now(),
+            );
+            let ticket = Ticket::restore(
+                TicketId::generate(),
+                TicketCode::generate(),
+                status,
+                purchase,
+                None,
+            );
+            let mut tx = self.uow.begin().await.unwrap();
+            self.tickets.save(tx.as_mut(), &ticket).await.unwrap();
+            tx.commit().await.unwrap();
         }
     }
 
@@ -191,5 +231,71 @@ mod tests {
         assert_eq!(saved, Some(f.event.clone()));
         let retry = f.use_case.execute(input(f.owner, id, 3.0, "100")).await;
         assert!(retry.is_ok());
+    }
+
+    #[tokio::test]
+    async fn edit_event_rejects_capacity_below_occupied() {
+        let f = fixture(false).await;
+        for status in [
+            TicketStatus::Pending,
+            TicketStatus::Confirmed,
+            TicketStatus::Confirmed,
+            TicketStatus::Declined,
+            TicketStatus::Cancelled,
+        ] {
+            f.ticket(status).await;
+        }
+        let id = f.event.id().as_str();
+
+        let err = f
+            .use_case
+            .execute(input(f.owner, id, 2.0, "100"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code(), "validation_failed");
+        assert_eq!(err.fields(), [("capacity", "capacity_below_occupied")]);
+        assert_eq!(err.params(), [("occupiedSeats", 3)]);
+        let saved = f.events.find_by_id(f.event.id()).await.unwrap();
+        assert_eq!(saved, Some(f.event.clone()), "the event is unchanged");
+
+        let output = f
+            .use_case
+            .execute(input(f.owner, id, 3.0, "100"))
+            .await
+            .unwrap()
+            .event;
+        assert_eq!(
+            (
+                output.capacity,
+                output.occupied_seats,
+                output.available_seats
+            ),
+            (3, 3, 0)
+        );
+        let output = f
+            .use_case
+            .execute(input(f.owner, id, 10.0, "100"))
+            .await
+            .unwrap()
+            .event;
+        assert_eq!((output.occupied_seats, output.available_seats), (3, 7));
+    }
+
+    #[tokio::test]
+    async fn field_errors_come_before_the_capacity_check() {
+        let f = fixture(false).await;
+        f.ticket(TicketStatus::Confirmed).await;
+        f.ticket(TicketStatus::Confirmed).await;
+        f.ticket(TicketStatus::Pending).await;
+
+        let err = f
+            .use_case
+            .execute(input(f.owner, f.event.id().as_str(), 0.0, "100"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.fields(), [("capacity", "invalid_capacity")]);
+        assert!(err.params().is_empty());
     }
 }
