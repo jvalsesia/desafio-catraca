@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { participant, renderApp, stubBackend } from "../test/app";
@@ -39,7 +39,8 @@ describe("SignupPage", () => {
 
     expect(await screen.findByRole("link", { name: "Sair" })).toBeInTheDocument();
     expect(screen.getByText("Bruna Lima")).toBeInTheDocument();
-    expect(location()).toBe("/");
+    // The redirect runs in an effect, after the header already shows the user.
+    await waitFor(() => expect(location()).toBe("/"));
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/auth/signup",
       expect.objectContaining({

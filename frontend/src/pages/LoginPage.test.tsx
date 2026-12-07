@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { organizer, participant, renderApp, stubBackend } from "../test/app";
@@ -38,7 +38,8 @@ describe("LoginPage", () => {
     const { location } = await logInOn(path);
 
     expect(await screen.findByRole("link", { name: "Sair" })).toBeInTheDocument();
-    expect(location()).toBe(target);
+    // The redirect runs in an effect, after the header already shows the user.
+    await waitFor(() => expect(location()).toBe(target));
   });
 
   it.each([
@@ -50,6 +51,7 @@ describe("LoginPage", () => {
     const { location } = renderApp("/login?next=/somewhere");
 
     expect(await screen.findByRole("link", { name: "Sair" })).toBeInTheDocument();
-    expect(location()).toBe(home);
+    // The redirect runs in an effect, after the header already shows the user.
+    await waitFor(() => expect(location()).toBe(home));
   });
 });
