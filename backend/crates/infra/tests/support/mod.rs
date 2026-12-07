@@ -12,21 +12,35 @@ use infra::gateway::in_memory_password_hasher_gateway::InMemoryPasswordHasherGat
 use infra::gateway::in_memory_session_token_gateway::InMemorySessionTokenGateway;
 use infra::http::middleware::auth::authenticate;
 use infra::http::router::{HttpDeps, build_router};
+use infra::persistence::in_memory_unit_of_work::InMemoryUnitOfWork;
+use infra::queries::event::in_memory_event_queries::InMemoryEventQueries;
 use infra::queries::system::in_memory_system_queries::InMemorySystemQueries;
 use infra::repository::account::in_memory_session_repository::InMemorySessionRepository;
 use infra::repository::account::in_memory_user_repository::InMemoryUserRepository;
+use infra::repository::event::in_memory_event_repository::InMemoryEventRepository;
 use usecase::account::authenticate_account::AuthenticateAccountUseCase;
 use usecase::account::check_access_account::CheckAccessAccountUseCase;
 use usecase::account::get_current_account::GetCurrentAccountUseCase;
 use usecase::account::log_in_account::LogInAccountUseCase;
 use usecase::account::log_out_account::LogOutAccountUseCase;
 use usecase::account::sign_up_account::SignUpAccountUseCase;
+use usecase::event::cancel_event::CancelEventUseCase;
+use usecase::event::create_event::CreateEventUseCase;
+use usecase::event::edit_event::EditEventUseCase;
+use usecase::event::get_owned_event::GetOwnedEventUseCase;
+use usecase::event::list_owned_events::ListOwnedEventsUseCase;
+use usecase::event::publish_event::PublishEventUseCase;
 use usecase::system::check_health::CheckHealthUseCase;
 
 pub const SESSION_TTL: Duration = Duration::from_secs(604_800);
 
-/// The router, with the account store and the clock behind it.
-pub type Parts = (Router, Arc<InMemoryUserRepository>, Arc<FixedClockGateway>);
+/// The router, with the account store, the clock and the event store behind it.
+pub type Parts = (
+    Router,
+    Arc<InMemoryUserRepository>,
+    Arc<FixedClockGateway>,
+    Arc<InMemoryEventRepository>,
+);
 
 pub fn assemble(status: DatabaseStatus) -> Parts {
     let users = Arc::new(InMemoryUserRepository::new());
@@ -34,6 +48,9 @@ pub fn assemble(status: DatabaseStatus) -> Parts {
     let hasher = Arc::new(InMemoryPasswordHasherGateway::new());
     let tokens = Arc::new(InMemorySessionTokenGateway::new());
     let clock = Arc::new(FixedClockGateway::starting_now());
+    let unit_of_work = Arc::new(InMemoryUnitOfWork::new());
+    let events = Arc::new(InMemoryEventRepository::new());
+    let event_queries = Arc::new(InMemoryEventQueries::new(events.clone()));
     let deps = HttpDeps {
         check_health: Arc::new(CheckHealthUseCase::new(Arc::new(
             InMemorySystemQueries::new(status),
@@ -64,10 +81,32 @@ pub fn assemble(status: DatabaseStatus) -> Parts {
         )),
         get_current_account: Arc::new(GetCurrentAccountUseCase::new(users.clone())),
         check_access_account: Arc::new(CheckAccessAccountUseCase::new()),
+        create_event: Arc::new(CreateEventUseCase::new(
+            unit_of_work.clone(),
+            events.clone(),
+            clock.clone(),
+        )),
+        edit_event: Arc::new(EditEventUseCase::new(
+            unit_of_work.clone(),
+            events.clone(),
+            clock.clone(),
+        )),
+        publish_event: Arc::new(PublishEventUseCase::new(
+            unit_of_work.clone(),
+            events.clone(),
+            clock.clone(),
+        )),
+        cancel_event: Arc::new(CancelEventUseCase::new(
+            unit_of_work,
+            events.clone(),
+            clock.clone(),
+        )),
+        get_owned_event: Arc::new(GetOwnedEventUseCase::new(event_queries.clone())),
+        list_owned_events: Arc::new(ListOwnedEventsUseCase::new(event_queries)),
     };
     let router = build_router(&deps).layer(from_fn_with_state(
         deps.authenticate_account.clone(),
         authenticate,
     ));
-    (router, users, clock)
+    (router, users, clock, events)
 }

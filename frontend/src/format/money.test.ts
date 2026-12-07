@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBRL, parseBRLInput } from "./money";
+import { formatBRL, formatPriceInput, parseBRLInput } from "./money";
 
 describe("money formatters", () => {
   it("formatBRL formats cents in pt-BR", () => {
@@ -22,5 +22,14 @@ describe("money formatters", () => {
     for (const invalid of ["", "abc", "-10", "10,999", "1,2,3", "12.34.56,7"]) {
       expect(parseBRLInput(invalid)).toBeNull();
     }
+  });
+});
+
+describe("formatPriceInput", () => {
+  it("formatPriceInput renders comma decimals", () => {
+    expect(formatPriceInput(10000)).toBe("100,00");
+    expect(formatPriceInput(15050)).toBe("150,50");
+    expect(formatPriceInput(5)).toBe("0,05");
+    expect(formatPriceInput(123456)).toBe("1234,56");
   });
 });

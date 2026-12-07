@@ -10,6 +10,12 @@ export function formatBRL(cents: number): string {
   return normalizeSpaces(brl.format(cents / 100));
 }
 
+/** Cents as a price input holds them: 10000 → "100,00". */
+export function formatPriceInput(cents: number): string {
+  const reais = Math.floor(cents / 100);
+  return `${reais},${String(cents % 100).padStart(2, "0")}`;
+}
+
 const THOUSANDS_COMMA_DECIMAL = /^(\d{1,3}(?:\.\d{3})+)(?:,(\d{1,2}))?$/;
 const COMMA_DECIMAL = /^(\d+)(?:,(\d{1,2}))?$/;
 const DOT_DECIMAL = /^(\d+)(?:\.(\d{1,2}))?$/;
