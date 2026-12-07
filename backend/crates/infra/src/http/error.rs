@@ -43,6 +43,10 @@ struct ErrorBody {
     error: &'static str,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     fields: BTreeMap<&'static str, &'static str>,
+    /// Numeric parameters (for example `occupiedSeats`), flattened next to
+    /// `error`; absent when the error has none.
+    #[serde(flatten)]
+    params: BTreeMap<&'static str, i64>,
 }
 
 const fn status_of(kind: ErrorKind) -> StatusCode {
@@ -65,6 +69,7 @@ impl IntoResponse for HttpError {
                 let body = ErrorBody {
                     error: "invalid_request",
                     fields: BTreeMap::new(),
+                    params: BTreeMap::new(),
                 };
                 (StatusCode::UNPROCESSABLE_ENTITY, body)
             }
@@ -78,6 +83,7 @@ impl IntoResponse for HttpError {
                 let body = ErrorBody {
                     error: err.code(),
                     fields: err.fields().iter().copied().collect(),
+                    params: err.params().iter().copied().collect(),
                 };
                 (status_of(err.kind()), body)
             }
@@ -144,6 +150,18 @@ mod tests {
         assert_eq!(
             body,
             r#"{"error":"validation_failed","fields":{"email":"invalid_email","password":"password_too_short"}}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn params_are_flattened_next_to_the_error() {
+        let err = AppError::validation(vec![("capacity", "capacity_below_occupied")])
+            .with_param("occupiedSeats", 3);
+        let (status, body) = render(err.into()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            body,
+            r#"{"error":"validation_failed","fields":{"capacity":"capacity_below_occupied"},"occupiedSeats":3}"#
         );
     }
 

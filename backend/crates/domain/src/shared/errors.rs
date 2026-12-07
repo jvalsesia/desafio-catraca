@@ -33,6 +33,9 @@ pub struct AppError {
     /// `(field, code)` pairs of a validation failure; empty for every other
     /// error.
     fields: Vec<(&'static str, &'static str)>,
+    /// Named numeric parameters sent next to the code (for example the
+    /// occupied seats of a capacity rejection); empty for almost every error.
+    params: Vec<(&'static str, i64)>,
     #[source]
     source: Option<Box<dyn Error + Send + Sync>>,
 }
@@ -44,6 +47,7 @@ impl AppError {
             code,
             message: message.into(),
             fields: Vec::new(),
+            params: Vec::new(),
             source: None,
         }
     }
@@ -55,6 +59,7 @@ impl AppError {
             code: "internal_error",
             message: "Unexpected error".to_owned(),
             fields: Vec::new(),
+            params: Vec::new(),
             source: Some(source.into()),
         }
     }
@@ -107,6 +112,14 @@ impl AppError {
         )
     }
 
+    /// Adds a named numeric parameter to the error body; kind, code and fields
+    /// stay as they were.
+    #[must_use]
+    pub fn with_param(mut self, name: &'static str, value: i64) -> Self {
+        self.params.push((name, value));
+        self
+    }
+
     pub const fn kind(&self) -> ErrorKind {
         self.kind
     }
@@ -121,6 +134,10 @@ impl AppError {
 
     pub fn fields(&self) -> &[(&'static str, &'static str)] {
         &self.fields
+    }
+
+    pub fn params(&self) -> &[(&'static str, i64)] {
+        &self.params
     }
 }
 
@@ -150,6 +167,17 @@ mod tests {
         assert_eq!(AppError::forbidden().kind(), ErrorKind::Forbidden);
         assert_eq!(AppError::forbidden().code(), "forbidden");
         assert!(AppError::forbidden().fields().is_empty());
+    }
+
+    #[test]
+    fn with_param_keeps_kind_code_and_fields() {
+        let err = AppError::validation(vec![("capacity", "capacity_below_occupied")])
+            .with_param("occupiedSeats", 3);
+        assert_eq!(err.kind(), ErrorKind::Invalid);
+        assert_eq!(err.code(), "validation_failed");
+        assert_eq!(err.fields(), [("capacity", "capacity_below_occupied")]);
+        assert_eq!(err.params(), [("occupiedSeats", 3)]);
+        assert!(AppError::forbidden().params().is_empty());
     }
 
     #[test]
