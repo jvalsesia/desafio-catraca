@@ -2,7 +2,7 @@
 
 Venda de ingressos para eventos pequenos (shows em bar, workshops, meetups). Este repositório contém o MVP construído em modo agente a partir do brief da fundadora ([project-intent.txt](project-intent.txt)): um PRD que liga as features, spec, plano e contrato por feature, e relatórios de avaliação feitos por um agente separado de quem implementou.
 
-> **Status:** em construção. A F01 (Foundation and Harness) entrega o ambiente: os três comandos abaixo, o banco com migrations e seed, o health check e a casca do frontend. A F02 (Accounts and Access) entrega cadastro, login, logout, sessões e o controle de acesso à área do organizador e a "Meus ingressos". As demais features entram wave a wave. O andamento de cada feature está em [docs/prd_progress.json](docs/prd_progress.json).
+> **Status:** em construção. A F01 (Foundation and Harness) entrega o ambiente: os três comandos abaixo, o banco com migrations e seed, o health check e a casca do frontend. A F02 (Accounts and Access) entrega cadastro, login, logout, sessões e o controle de acesso à área do organizador e a "Meus ingressos". A F03 (Event Management) entrega a área do organizador: "Meus eventos", criação, edição, publicação e cancelamento de eventos. As demais features entram wave a wave. O andamento de cada feature está em [docs/prd_progress.json](docs/prd_progress.json).
 
 ## Como rodar
 
@@ -65,7 +65,7 @@ Cada feature tem uma pasta com `spec.md`, `plan.md`, `contract.md` e os relatór
 |---|---|---|
 | F01 Foundation and Harness | 1 | [docs/F01-foundation-and-harness/](docs/F01-foundation-and-harness/) |
 | F02 Accounts and Access | 2 | [docs/F02-accounts-and-access/](docs/F02-accounts-and-access/) |
-| F03 Event Management | 3 | `docs/F03-event-management/` (a gerar) |
+| F03 Event Management | 3 | [docs/F03-event-management/](docs/F03-event-management/) |
 | F04 Ticketing Core | 4 | `docs/F04-ticketing-core/` (a gerar) |
 | F05 Storefront and My Tickets | 5 | `docs/F05-storefront-and-my-tickets/` (a gerar) |
 | F06 Partner API | 5 | `docs/F06-partner-api/` (a gerar) |
@@ -89,6 +89,10 @@ Cada feature tem uma pasta com `spec.md`, `plan.md`, `contract.md` e os relatór
 **Resposta assíncrona do gateway.** *Pendente de confirmação pela F04.* A compra responde na hora com `pending` e grava uma tentativa de pagamento com o horário em que a resposta deve chegar (2–5 s ou 30–40 s, conforme o final do cartão). Um worker dentro da API aplica as respostas vencidas a cada segundo. A transição só acontece se o ingresso ainda estiver `pending`, então uma resposta que chega depois do cancelamento não muda nada. As tentativas ficam no banco e sobrevivem a um restart. *(Detalhado e confirmado pela F04.)*
 
 **Contas, sessões e acesso.** As senhas são guardadas só como hash argon2id. A sessão fica no servidor: o cookie leva um token aleatório, o banco guarda apenas o SHA-256 dele, e "Sair" apaga a sessão. O acesso é checado em três camadas: o nginx consulta o backend antes de servir uma página de `/organizer/**` ou `/my-tickets` (visitante vai para o login; o papel errado recebe `403`), o React protege a navegação dentro do app, e cada rota da API confere a sessão de novo.
+
+**Eventos do organizador.**
+- **Uma trava por evento nas mudanças:** editar, publicar e cancelar leem o evento com `SELECT … FOR UPDATE` e salvam na mesma transação, aberta pelo caso de uso. Duas ações simultâneas no mesmo evento (um clique duplo, publicar e cancelar ao mesmo tempo) entram uma de cada vez, e a segunda já vê o estado novo. A compra de ingressos vai usar a mesma trava.
+- **404 de verdade no evento de outro organizador:** antes de servir `/organizer/events/{id}`, o nginx pergunta à API se a conta logada é a dona. Se não for (ou se o evento não existir), a página responde `404`, com o mesmo documento do SPA e nenhum dado do evento, e o `curl` vê o mesmo status que o navegador.
 
 **Avaliação isolada do implementador.** Cada feature é implementada por um agente e avaliada contra o seu `contract.md` por outro agente, com contexto vazio: um subagente novo (`ironclad:evaluator`) ou outra sessão. Cada avaliação gera um `eval-report-<timestamp>.md` novo, com data, commit avaliado, ferramenta e modelo, e o veredito de cada item com evidência. Um relatório nunca é alterado depois de commitado: um item reprovado volta para correção e gera um relatório novo.
 
