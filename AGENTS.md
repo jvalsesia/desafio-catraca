@@ -17,6 +17,8 @@ Other useful commands:
 - Inspect the database: `docker compose exec db psql -U catraca -d catraca`
 - Frontend dev server (optional, hot reload against the running stack): `cd frontend && npm install && npm run dev`
 
+Optional settings of the start command: `CATRACA_PORT`, `CATRACA_SESSION_TTL_SECONDS` (session lifetime without use, default `604800`).
+
 Addresses after start: `$WEB` = `$API` = `http://localhost:3000`. nginx is the only published port; it serves the SPA and proxies `/api/*` and `/health` to the backend.
 
 ## Stack and layout
@@ -29,15 +31,17 @@ Addresses after start: `$WEB` = `$API` = `http://localhost:3000`. nginx is the o
 backend/                     Cargo workspace (clean architecture, one crate per layer)
   crates/domain/             entities, value objects, ports (traits), AppError — no I/O
   crates/usecase/            one use case per file — orchestration only
-  crates/infra/              http/ (router, error mapper, handlers), queries/, repository/, persistence/ (seed runner)
+  crates/infra/              http/ (router, error mapper, middleware, handlers), queries/, repository/, gateway/, persistence/ (seed runner)
   crates/app/                main.rs (composition root, `serve` / `seed`) + config.rs (only env reader)
   migrations/                forward-only SQL migrations, embedded in the binary
   seeds/                     idempotent SQL seed files, run on every start
 frontend/src/
   App.tsx                    route table — the single place where pages are registered
-  layout/AppLayout.tsx       header ("Catraca" link + auth slot) and <Outlet/>
+  layout/AppLayout.tsx       header ("Catraca" link + account links from AuthNav) and <Outlet/>
+  layout/FormField.tsx       labelled input with its validation message
+  auth/                      AuthContext (useAuth), RequireRole, redirect rules, error code → message table
   pages/                     one component per page
-  api/client.ts              shared fetch client; throws ApiError { status, code }
+  api/client.ts              shared fetch client; throws ApiError { status, code, fields? }
   format/                    formatBRL, parseBRLInput, formatDateTime (pt-BR, America/Sao_Paulo)
 docker/                      api / web / gates Dockerfiles, nginx.conf
 scripts/                     up.sh, down.sh, gates.sh, gates-inner.sh, lib/common.sh
@@ -107,9 +111,12 @@ Check-in is not a status: it is the separate `checkedIn` flag.
 
 - **Migrations:** `backend/migrations/<YYYYMMDDHHMMSS>_<fNN>_<description>.sql` (e.g. `20261203120000_f01_foundation.sql`). Forward-only, embedded with `sqlx::migrate!` and applied by the `api` binary on every start. Never edit a committed migration; add a new one.
 - **Seeds:** `backend/seeds/<NNN>_<fNN>_<description>.sql`, run on every start (and by `catraca-api seed`) in lexical order, each file in its own transaction, recorded in `seed_history`. Files must be idempotent (`ON CONFLICT … DO UPDATE/NOTHING`, upsert by natural key) and must respect domain invariants themselves. Number ranges per feature: `000–009` F01, `020–029` F02, `030–039` F03, … (`<F-number>0`–`<F-number>9`). Precomputed password hashes are allowed.
-- **API error envelope:** every JSON error is `{"error":"<snake_case_code>"}`. Status codes are chosen only in `backend/crates/infra/src/http/error.rs` (`HttpError`). Malformed JSON bodies through `ApiJson` → `422 {"error":"invalid_request"}`. Unknown routes → `404 {"error":"not_found"}`. Health: `GET /health` → `200 {"status":"ok"}` or `503 {"error":"unavailable"}`.
+- **API error envelope:** every JSON error is `{"error":"<snake_case_code>"}` (validation failures add `fields`, see below). Status codes are chosen only in `backend/crates/infra/src/http/error.rs` (`HttpError`). Malformed JSON bodies through `ApiJson` → `422 {"error":"invalid_request"}`. Unknown routes → `404 {"error":"not_found"}`. Health: `GET /health` → `200 {"status":"ok"}` or `503 {"error":"unavailable"}`.
+- **Validation errors:** invalid input fields are answered `422 {"error":"validation_failed","fields":{"<field>":"<code>"}}`, with every failing field at once. Value objects return the field codes in the feature error (`AccountError::field("email", "invalid_email")`), the use case collects them and raises `AppError::validation(..)`; only the error mapper serializes them. The frontend reads `ApiError.fields` and maps codes to pt-BR messages (`frontend/src/auth/messages.ts` for accounts). The API never returns UI text.
+- **Protecting an API route:** take `CurrentUser(actor): CurrentUser` (`infra/src/http/middleware/auth.rs`) as a handler argument — anonymous requests get `401 {"error":"unauthorized"}` (use `MaybeUser` on routes open to visitors). Pass the `Actor` into the use case input; the use case calls `actor.require_organizer()` or `actor.require_participant()` (`403 {"error":"forbidden"}`) and then applies its own ownership rules. No role check in handlers or middleware. The `authenticate` layer is installed once, in `app/src/main.rs`; HTTP integration tests assemble the same app with `backend/crates/infra/tests/support/`.
+- **Page guards:** every path `/organizer`, `/organizer/**` (organizers), `/my-tickets` and `/my-tickets/**` (participants) is already guarded on full page loads by nginx (`docker/nginx.conf`, `auth_request` → `GET /api/auth/access/{organizer|participant}`: visitor → `302 /login?next=<path>`, wrong role → `403`). New pages under those paths need no nginx change; register them as children of the matching `RequireRole` entry in `frontend/src/App.tsx`, which guards in-app navigation. Pages hold no data by themselves: it arrives through API routes that check the session again.
 - **Registering backend routes:** add the use case to `HttpDeps` and one `.merge(<feature>_routes(deps))` line in `backend/crates/infra/src/http/router.rs`; wire it in `crates/app/src/main.rs`.
-- **Shared frontend modules (reuse, do not duplicate):** `frontend/src/api/client.ts` (`apiGet`/`apiPost`/`apiPut`/`apiPatch`/`apiDelete`, `ApiError { status, code }`, `credentials: "same-origin"`), `frontend/src/format/money.ts` (`formatBRL(cents)` → `R$ 1.234,56`, `parseBRLInput("100,00")` → `10000`), `frontend/src/format/datetime.ts` (`formatDateTime(iso)` → `05/12/2026 21:00` in `America/Sao_Paulo`). Pages are registered only in the route table of `frontend/src/App.tsx` (keep `*` last); account links go in the header slot of `frontend/src/layout/AppLayout.tsx`.
+- **Shared frontend modules (reuse, do not duplicate):** `frontend/src/api/client.ts` (`apiGet`/`apiPost`/`apiPut`/`apiPatch`/`apiDelete`, `ApiError { status, code, fields? }`, `credentials: "same-origin"`), `frontend/src/auth/AuthContext.tsx` (`useAuth()` → `{ loading, user, signUp, logIn, logOut, refresh }`; call `refresh()` when an API call answers `401`), `frontend/src/auth/RequireRole.tsx`, `frontend/src/layout/FormField.tsx`, `frontend/src/test/app.tsx` (`stubBackend`, `renderApp` for page tests), `frontend/src/format/money.ts` (`formatBRL(cents)` → `R$ 1.234,56`, `parseBRLInput("100,00")` → `10000`), `frontend/src/format/datetime.ts` (`formatDateTime(iso)` → `05/12/2026 21:00` in `America/Sao_Paulo`). Pages are registered only in the route table of `frontend/src/App.tsx` (keep `*` last); account links live in `frontend/src/layout/AuthNav.tsx`.
 - **Tests:** Rust unit tests co-located (`#[cfg(test)] mod tests` last in the file); integration tests in `backend/crates/<crate>/tests/*.rs` with `#[sqlx::test(migrations = "../../migrations")]`; frontend tests co-located as `*.test.ts(x)` with setup in `frontend/src/test/setup.ts`. No mocking library in Rust: use the in-memory fakes in `infra`. Test-only configuration lives on the `gates` service in `compose.yaml` (no `.env.test`).
 - **Configuration:** every runtime setting is inline or has a default in `compose.yaml`; no `.env` file is read or committed. The payment gateway is the built-in simulator (default and only mode).
 - **Branches:** one feature per branch (`feat/F<NN>-<slug>`), merged into `main` by PR. The parallel wave runs in separate branches/worktrees at the same time.

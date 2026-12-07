@@ -1,17 +1,20 @@
 /**
  * Shared API client. Every feature calls the backend through these helpers so
  * errors surface uniformly as `ApiError { status, code }`, where `code` is the
- * snake_case value of the backend envelope `{"error":"<code>"}`.
+ * snake_case value of the backend envelope `{"error":"<code>"}`. A validation
+ * failure also carries `fields`, a field → code map.
  */
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly fields: Readonly<Record<string, string>> | undefined;
 
-  constructor(status: number, code: string) {
+  constructor(status: number, code: string, fields?: Record<string, string>) {
     super(`API request failed with ${status} ${code}`);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.fields = fields;
   }
 }
 
@@ -39,6 +42,20 @@ function errorCode(body: unknown, status: number): string {
   return `http_${status}`;
 }
 
+function errorFields(body: unknown): Record<string, string> | undefined {
+  if (typeof body !== "object" || body === null || !("fields" in body)) {
+    return undefined;
+  }
+  const { fields } = body as { fields: unknown };
+  if (typeof fields !== "object" || fields === null) {
+    return undefined;
+  }
+  const codes = Object.entries(fields).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string",
+  );
+  return codes.length > 0 ? Object.fromEntries(codes) : undefined;
+}
+
 async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const init: RequestInit = { method, headers, credentials: "same-origin" };
@@ -56,7 +73,7 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
 
   const payload = await parseJson(response);
   if (!response.ok) {
-    throw new ApiError(response.status, errorCode(payload, response.status));
+    throw new ApiError(response.status, errorCode(payload, response.status), errorFields(payload));
   }
   return payload as T;
 }

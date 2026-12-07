@@ -2,7 +2,7 @@
 
 Venda de ingressos para eventos pequenos (shows em bar, workshops, meetups). Este repositório contém o MVP construído em modo agente a partir do brief da fundadora ([project-intent.txt](project-intent.txt)): um PRD que liga as features, spec, plano e contrato por feature, e relatórios de avaliação feitos por um agente separado de quem implementou.
 
-> **Status:** em construção. A F01 (Foundation and Harness) entrega o ambiente: os três comandos abaixo, o banco com migrations e seed, o health check e a casca do frontend. As demais features entram wave a wave. O andamento de cada feature está em [docs/prd_progress.json](docs/prd_progress.json).
+> **Status:** em construção. A F01 (Foundation and Harness) entrega o ambiente: os três comandos abaixo, o banco com migrations e seed, o health check e a casca do frontend. A F02 (Accounts and Access) entrega cadastro, login, logout, sessões e o controle de acesso à área do organizador e a "Meus ingressos". As demais features entram wave a wave. O andamento de cada feature está em [docs/prd_progress.json](docs/prd_progress.json).
 
 ## Como rodar
 
@@ -34,13 +34,17 @@ A porta pode ser trocada com `CATRACA_PORT=8080 ./scripts/up.sh`. O banco não f
 
 ## Credenciais
 
-Contas criadas pela seed (carregada em toda subida, sem duplicar). *Pendente: as contas entram com a F02 (Accounts and Access); até lá, a F01 só carrega a seed de bootstrap.*
+Contas criadas pela seed, carregada em toda subida sem duplicar. Rodar a seed de novo devolve nome, papel e senha destas contas aos valores abaixo. A senha é a mesma para as três.
 
 | Papel | E-mail | Senha |
 |---|---|---|
 | Organizador A | `organizador.a@catraca.dev` | `catraca123` |
 | Organizador B | `organizador.b@catraca.dev` | `catraca123` |
 | Participante | `participante@catraca.dev` | `catraca123` |
+
+Qualquer pessoa pode se cadastrar em http://localhost:3000/signup, e todo cadastro cria um **participante**. Não existe rota nem formulário que crie organizador: os organizadores são só os da seed.
+
+A sessão fica num cookie `HttpOnly` (`catraca_session`) e expira depois de 7 dias sem uso. Para testar a expiração sem editar arquivos, suba com uma duração menor: `CATRACA_SESSION_TTL_SECONDS=10 ./scripts/up.sh`.
 
 **Chave de parceiro (`X-Api-Key`):** a ser definida e documentada aqui pela F06 (Partner API).
 
@@ -60,7 +64,7 @@ Cada feature tem uma pasta com `spec.md`, `plan.md`, `contract.md` e os relatór
 | Feature | Wave | Pasta |
 |---|---|---|
 | F01 Foundation and Harness | 1 | [docs/F01-foundation-and-harness/](docs/F01-foundation-and-harness/) |
-| F02 Accounts and Access | 2 | `docs/F02-accounts-and-access/` (a gerar) |
+| F02 Accounts and Access | 2 | [docs/F02-accounts-and-access/](docs/F02-accounts-and-access/) |
 | F03 Event Management | 3 | `docs/F03-event-management/` (a gerar) |
 | F04 Ticketing Core | 4 | `docs/F04-ticketing-core/` (a gerar) |
 | F05 Storefront and My Tickets | 5 | `docs/F05-storefront-and-my-tickets/` (a gerar) |
@@ -83,6 +87,8 @@ Cada feature tem uma pasta com `spec.md`, `plan.md`, `contract.md` e os relatór
 **Lotação sob concorrência (R07).** *Pendente de confirmação pela F04.* A compra checa as vagas e cria o ingresso na mesma transação, com uma trava de linha no evento (`SELECT … FOR UPDATE`). Assim, as compras de um mesmo evento entram uma de cada vez no banco, qualquer que seja o número de processos da aplicação. A mudança de lotação usa a mesma trava. A prova é um teste automatizado: 30 compras simultâneas para 5 vagas, repetido em vários eventos novos dentro dos gates, além da rajada com `xargs -P 30` do fluxo do avaliador. *(Detalhado e confirmado pela F04.)*
 
 **Resposta assíncrona do gateway.** *Pendente de confirmação pela F04.* A compra responde na hora com `pending` e grava uma tentativa de pagamento com o horário em que a resposta deve chegar (2–5 s ou 30–40 s, conforme o final do cartão). Um worker dentro da API aplica as respostas vencidas a cada segundo. A transição só acontece se o ingresso ainda estiver `pending`, então uma resposta que chega depois do cancelamento não muda nada. As tentativas ficam no banco e sobrevivem a um restart. *(Detalhado e confirmado pela F04.)*
+
+**Contas, sessões e acesso.** As senhas são guardadas só como hash argon2id. A sessão fica no servidor: o cookie leva um token aleatório, o banco guarda apenas o SHA-256 dele, e "Sair" apaga a sessão. O acesso é checado em três camadas: o nginx consulta o backend antes de servir uma página de `/organizer/**` ou `/my-tickets` (visitante vai para o login; o papel errado recebe `403`), o React protege a navegação dentro do app, e cada rota da API confere a sessão de novo.
 
 **Avaliação isolada do implementador.** Cada feature é implementada por um agente e avaliada contra o seu `contract.md` por outro agente, com contexto vazio: um subagente novo (`ironclad:evaluator`) ou outra sessão. Cada avaliação gera um `eval-report-<timestamp>.md` novo, com data, commit avaliado, ferramenta e modelo, e o veredito de cada item com evidência. Um relatório nunca é alterado depois de commitado: um item reprovado volta para correção e gera um relatório novo.
 

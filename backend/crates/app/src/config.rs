@@ -7,11 +7,14 @@
 
 use std::env;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 
 const DEFAULT_PORT: u16 = 8080;
 const DEFAULT_SEEDS_DIR: &str = "/app/seeds";
+/// Seven days of inactivity.
+const DEFAULT_SESSION_TTL_SECONDS: u64 = 604_800;
 
 /// What the binary was asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +31,8 @@ pub struct Config {
     pub database_url: String,
     pub port: u16,
     pub seeds_dir: PathBuf,
+    /// How long a session lasts without use (`SESSION_TTL_SECONDS`).
+    pub session_ttl: Duration,
 }
 
 impl Config {
@@ -44,12 +49,25 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from(DEFAULT_SEEDS_DIR));
 
+        let session_ttl = match env::var("SESSION_TTL_SECONDS") {
+            Ok(raw) => parse_session_ttl(&raw)?,
+            Err(_) => Duration::from_secs(DEFAULT_SESSION_TTL_SECONDS),
+        };
+
         Ok(Self {
             command,
             database_url,
             port,
             seeds_dir,
+            session_ttl,
         })
+    }
+}
+
+fn parse_session_ttl(raw: &str) -> anyhow::Result<Duration> {
+    match raw.parse::<u64>() {
+        Ok(seconds) if seconds > 0 => Ok(Duration::from_secs(seconds)),
+        _ => bail!("SESSION_TTL_SECONDS must be a whole number of seconds above 0, got \"{raw}\""),
     }
 }
 
@@ -71,6 +89,14 @@ mod tests {
 
     fn parse(args: &[&str]) -> anyhow::Result<Command> {
         parse_command(args.iter().map(|a| (*a).to_owned()))
+    }
+
+    #[test]
+    fn session_ttl_is_a_positive_number_of_seconds() {
+        assert_eq!(parse_session_ttl("10").unwrap(), Duration::from_secs(10));
+        for raw in ["0", "-1", "1.5", "7d", ""] {
+            assert!(parse_session_ttl(raw).is_err(), "{raw:?}");
+        }
     }
 
     #[test]

@@ -30,6 +30,9 @@ pub struct AppError {
     kind: ErrorKind,
     code: &'static str,
     message: String,
+    /// `(field, code)` pairs of a validation failure; empty for every other
+    /// error.
+    fields: Vec<(&'static str, &'static str)>,
     #[source]
     source: Option<Box<dyn Error + Send + Sync>>,
 }
@@ -40,6 +43,7 @@ impl AppError {
             kind,
             code,
             message: message.into(),
+            fields: Vec::new(),
             source: None,
         }
     }
@@ -50,6 +54,7 @@ impl AppError {
             kind: ErrorKind::Internal,
             code: "internal_error",
             message: "Unexpected error".to_owned(),
+            fields: Vec::new(),
             source: Some(source.into()),
         }
     }
@@ -61,6 +66,37 @@ impl AppError {
 
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::NotFound, "not_found", message)
+    }
+
+    /// One or more input fields are invalid. Every failing field is reported at
+    /// once, as `(field, code)` pairs; the API sends them as `fields`.
+    pub fn validation(fields: Vec<(&'static str, &'static str)>) -> Self {
+        Self {
+            fields,
+            ..Self::new(
+                ErrorKind::Invalid,
+                "validation_failed",
+                "One or more fields are invalid",
+            )
+        }
+    }
+
+    /// The operation needs a valid session and none was given.
+    pub fn unauthorized() -> Self {
+        Self::new(
+            ErrorKind::Unauthorized,
+            "unauthorized",
+            "A valid session is required",
+        )
+    }
+
+    /// The caller is known but may not do this.
+    pub fn forbidden() -> Self {
+        Self::new(
+            ErrorKind::Forbidden,
+            "forbidden",
+            "This account may not do this",
+        )
     }
 
     pub fn invalid_id(raw: &str) -> Self {
@@ -82,6 +118,10 @@ impl AppError {
     pub fn message(&self) -> &str {
         &self.message
     }
+
+    pub fn fields(&self) -> &[(&'static str, &'static str)] {
+        &self.fields
+    }
 }
 
 #[cfg(test)]
@@ -93,6 +133,23 @@ mod tests {
         let err = AppError::unavailable("database down");
         assert_eq!(err.kind(), ErrorKind::Unavailable);
         assert_eq!(err.code(), "unavailable");
+    }
+
+    #[test]
+    fn validation_carries_every_field() {
+        let err = AppError::validation(vec![("email", "invalid_email")]);
+        assert_eq!(err.kind(), ErrorKind::Invalid);
+        assert_eq!(err.code(), "validation_failed");
+        assert_eq!(err.fields(), [("email", "invalid_email")]);
+    }
+
+    #[test]
+    fn access_constructors_have_their_codes() {
+        assert_eq!(AppError::unauthorized().kind(), ErrorKind::Unauthorized);
+        assert_eq!(AppError::unauthorized().code(), "unauthorized");
+        assert_eq!(AppError::forbidden().kind(), ErrorKind::Forbidden);
+        assert_eq!(AppError::forbidden().code(), "forbidden");
+        assert!(AppError::forbidden().fields().is_empty());
     }
 
     #[test]

@@ -32,6 +32,23 @@ describe("api client", () => {
     expect((error as ApiError).code).toBe("not_found");
   });
 
+  it("apiPost exposes the field codes of a validation failure", async () => {
+    stubFetch(422, '{"error":"validation_failed","fields":{"email":"invalid_email"}}');
+
+    const error = await apiPost("/api/auth/signup", {}).catch((e: unknown) => e);
+
+    expect((error as ApiError).code).toBe("validation_failed");
+    expect((error as ApiError).fields).toEqual({ email: "invalid_email" });
+  });
+
+  it("leaves fields undefined for other errors", async () => {
+    stubFetch(409, '{"error":"email_taken"}');
+
+    const error = await apiPost("/api/auth/signup", {}).catch((e: unknown) => e);
+
+    expect((error as ApiError).fields).toBeUndefined();
+  });
+
   it("falls back to http_<status> when the body has no error code", async () => {
     stubFetch(502, "<html>Bad Gateway</html>");
 

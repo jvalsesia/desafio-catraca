@@ -15,12 +15,16 @@ usecase = { path = "crates/usecase" }
 infra = { path = "crates/infra" }
 
 anyhow = "1"
+argon2 = { version = "0.5", features = ["std"] }
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "migrate", "macros", "derive"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "migrate", "macros", "derive", "chrono"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "fs"] }
 tower = { version = "0.5", features = ["util"] }
@@ -39,6 +43,12 @@ print_stderr = "deny"   # log with `tracing`, not println!/eprintln!
 print_stdout = "deny"
 todo = "deny"
 unwrap_used = "deny"
+
+# argon2 is deliberately expensive; unoptimized it makes the tests crawl.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
 
 # Keeps the cold Docker build inside the 10-minute start budget (spec A3).
 [profile.release]
