@@ -8,10 +8,17 @@ use usecase::account::get_current_account::GetCurrentAccountUseCase;
 use usecase::account::log_in_account::LogInAccountUseCase;
 use usecase::account::log_out_account::LogOutAccountUseCase;
 use usecase::account::sign_up_account::SignUpAccountUseCase;
+use usecase::event::cancel_event::CancelEventUseCase;
+use usecase::event::create_event::CreateEventUseCase;
+use usecase::event::edit_event::EditEventUseCase;
+use usecase::event::get_owned_event::GetOwnedEventUseCase;
+use usecase::event::list_owned_events::ListOwnedEventsUseCase;
+use usecase::event::publish_event::PublishEventUseCase;
 use usecase::system::check_health::CheckHealthUseCase;
 
 use super::account::account_routes::account_routes;
 use super::error::HttpError;
+use super::event::event_routes::event_routes;
 use super::system::system_routes::system_routes;
 
 /// Everything the HTTP layer needs, built by the composition root.
@@ -25,6 +32,12 @@ pub struct HttpDeps {
     pub authenticate_account: Arc<AuthenticateAccountUseCase>,
     pub get_current_account: Arc<GetCurrentAccountUseCase>,
     pub check_access_account: Arc<CheckAccessAccountUseCase>,
+    pub create_event: Arc<CreateEventUseCase>,
+    pub edit_event: Arc<EditEventUseCase>,
+    pub publish_event: Arc<PublishEventUseCase>,
+    pub cancel_event: Arc<CancelEventUseCase>,
+    pub get_owned_event: Arc<GetOwnedEventUseCase>,
+    pub list_owned_events: Arc<ListOwnedEventsUseCase>,
 }
 
 /// Merges every feature's routes. Later features add one `.merge(..)` line.
@@ -35,6 +48,7 @@ pub fn build_router(deps: &HttpDeps) -> Router {
     Router::new()
         .merge(system_routes(deps))
         .merge(account_routes(deps))
+        .merge(event_routes(deps))
         .fallback(route_not_found)
 }
 

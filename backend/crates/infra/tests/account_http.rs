@@ -86,7 +86,7 @@ async fn logout(app: &App, cookie: Option<&str>) -> TestResult<Reply> {
 const ANA: &str = r#"{"name":"Ana Souza","email":"Ana@Example.com","password":"segredo123"}"#;
 
 fn app() -> App {
-    let (router, users, clock) = support::assemble(DatabaseStatus::Up);
+    let (router, users, clock, _) = support::assemble(DatabaseStatus::Up);
     App {
         router,
         users,

@@ -14,16 +14,21 @@ use axum::middleware::from_fn_with_state;
 use domain::account::{
     ClockGateway, PasswordHasherGateway, SessionRepository, SessionTokenGateway, UserRepository,
 };
+use domain::event::{EventQueries, EventRepository};
+use domain::shared::unit_of_work::UnitOfWork;
 use domain::system::SystemQueries;
 use infra::gateway::argon2_password_hasher_gateway::Argon2PasswordHasherGateway;
 use infra::gateway::random_session_token_gateway::RandomSessionTokenGateway;
 use infra::gateway::system_clock_gateway::SystemClockGateway;
 use infra::http::middleware::auth::authenticate;
 use infra::http::router::{HttpDeps, build_router};
+use infra::persistence::pg_unit_of_work::PgUnitOfWork;
 use infra::persistence::seed_runner::SqlSeedRunner;
+use infra::queries::event::pg_event_queries::PgEventQueries;
 use infra::queries::system::pg_system_queries::PgSystemQueries;
 use infra::repository::account::pg_session_repository::PgSessionRepository;
 use infra::repository::account::pg_user_repository::PgUserRepository;
+use infra::repository::event::pg_event_repository::PgEventRepository;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
@@ -35,6 +40,12 @@ use usecase::account::get_current_account::GetCurrentAccountUseCase;
 use usecase::account::log_in_account::LogInAccountUseCase;
 use usecase::account::log_out_account::LogOutAccountUseCase;
 use usecase::account::sign_up_account::SignUpAccountUseCase;
+use usecase::event::cancel_event::CancelEventUseCase;
+use usecase::event::create_event::CreateEventUseCase;
+use usecase::event::edit_event::EditEventUseCase;
+use usecase::event::get_owned_event::GetOwnedEventUseCase;
+use usecase::event::list_owned_events::ListOwnedEventsUseCase;
+use usecase::event::publish_event::PublishEventUseCase;
 use usecase::system::check_health::CheckHealthUseCase;
 
 use crate::config::{Command, Config};
@@ -79,7 +90,10 @@ async fn serve(config: &Config, pool: PgPool) -> anyhow::Result<()> {
     // 4. Queries, repositories, gateways — as trait objects from here on
     let system_queries: Arc<dyn SystemQueries> = Arc::new(PgSystemQueries::new(pool.clone()));
     let users: Arc<dyn UserRepository> = Arc::new(PgUserRepository::new(pool.clone()));
-    let sessions: Arc<dyn SessionRepository> = Arc::new(PgSessionRepository::new(pool));
+    let sessions: Arc<dyn SessionRepository> = Arc::new(PgSessionRepository::new(pool.clone()));
+    let unit_of_work: Arc<dyn UnitOfWork> = Arc::new(PgUnitOfWork::new(pool.clone()));
+    let events: Arc<dyn EventRepository> = Arc::new(PgEventRepository::new(pool.clone()));
+    let event_queries: Arc<dyn EventQueries> = Arc::new(PgEventQueries::new(pool));
     let hasher: Arc<dyn PasswordHasherGateway> = Arc::new(Argon2PasswordHasherGateway::new());
     let tokens: Arc<dyn SessionTokenGateway> = Arc::new(RandomSessionTokenGateway::new());
     let clock: Arc<dyn ClockGateway> = Arc::new(SystemClockGateway::new());
@@ -109,11 +123,29 @@ async fn serve(config: &Config, pool: PgPool) -> anyhow::Result<()> {
             users.clone(),
             sessions,
             tokens,
-            clock,
+            clock.clone(),
             ttl,
         )),
         get_current_account: Arc::new(GetCurrentAccountUseCase::new(users)),
         check_access_account: Arc::new(CheckAccessAccountUseCase::new()),
+        create_event: Arc::new(CreateEventUseCase::new(
+            unit_of_work.clone(),
+            events.clone(),
+            clock.clone(),
+        )),
+        edit_event: Arc::new(EditEventUseCase::new(
+            unit_of_work.clone(),
+            events.clone(),
+            clock.clone(),
+        )),
+        publish_event: Arc::new(PublishEventUseCase::new(
+            unit_of_work.clone(),
+            events.clone(),
+            clock.clone(),
+        )),
+        cancel_event: Arc::new(CancelEventUseCase::new(unit_of_work, events, clock)),
+        get_owned_event: Arc::new(GetOwnedEventUseCase::new(event_queries.clone())),
+        list_owned_events: Arc::new(ListOwnedEventsUseCase::new(event_queries)),
     };
 
     // 6. HTTP
