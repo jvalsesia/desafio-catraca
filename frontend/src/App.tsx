@@ -2,6 +2,7 @@ import type { RouteObject } from "react-router";
 import { RequireRole } from "./auth/RequireRole";
 import { AppLayout } from "./layout/AppLayout";
 import { EventManagementPage } from "./pages/EventManagementPage";
+import { EventPage } from "./pages/EventPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MyTicketsPage } from "./pages/MyTicketsPage";
 import { NewEventPage } from "./pages/NewEventPage";
@@ -23,6 +24,7 @@ export const routes: RouteObject[] = [
       { index: true, element: <StorefrontPage /> },
       { path: "login", element: <LoginPage /> },
       { path: "signup", element: <SignupPage /> },
+      { path: "events/:eventId", element: <EventPage /> },
       {
         path: "organizer",
         element: <RequireRole role="organizer" />,

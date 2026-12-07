@@ -6,3 +6,4 @@ pub mod http;
 pub mod persistence;
 pub mod queries;
 pub mod repository;
+pub mod worker;

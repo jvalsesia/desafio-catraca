@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use domain::account::Actor;
-use domain::event::{Event, EventError, EventId, EventQueries, EventView, StartsAt};
+use domain::event::{Capacity, Event, EventError, EventId, EventQueries, EventView, StartsAt};
 use domain::shared::errors::AppError;
+use domain::ticket::{OccupiedSeats, TicketQueries};
 use serde::Serialize;
 
 /// An event as the API shows it to its organizer.
@@ -19,10 +20,14 @@ pub struct EventOutput {
     pub status: &'static str,
     pub created_at: String,
     pub cancelled_at: Option<String>,
+    /// `pending` + `confirmed` tickets.
+    pub occupied_seats: i64,
+    /// Capacity minus the occupied seats; none for a cancelled event.
+    pub available_seats: i64,
 }
 
-impl From<&Event> for EventOutput {
-    fn from(event: &Event) -> Self {
+impl From<(&Event, OccupiedSeats)> for EventOutput {
+    fn from((event, occupied): (&Event, OccupiedSeats)) -> Self {
         Self {
             id: event.id().to_string(),
             name: event.name().as_str().to_owned(),
@@ -33,12 +38,16 @@ impl From<&Event> for EventOutput {
             status: event.status().as_str(),
             created_at: product_time(event.created_at()),
             cancelled_at: event.cancelled_at().map(product_time),
+            occupied_seats: occupied.value(),
+            available_seats: occupied.available(event.capacity(), event.status()),
         }
     }
 }
 
-impl From<EventView> for EventOutput {
-    fn from(view: EventView) -> Self {
+impl From<(EventView, OccupiedSeats)> for EventOutput {
+    fn from((view, occupied): (EventView, OccupiedSeats)) -> Self {
+        let available_seats =
+            occupied.available(Capacity::from_trusted(view.capacity), view.status);
         Self {
             id: view.id.to_string(),
             name: view.name,
@@ -49,6 +58,8 @@ impl From<EventView> for EventOutput {
             status: view.status.as_str(),
             created_at: product_time(view.created_at),
             cancelled_at: view.cancelled_at.map(product_time),
+            occupied_seats: occupied.value(),
+            available_seats,
         }
     }
 }
@@ -73,14 +84,22 @@ pub struct GetOwnedEventInput {
     pub event_id: String,
 }
 
-/// One of the actor's events. Another organizer's event is not found.
+/// One of the actor's events, with its seats. Another organizer's event is not
+/// found.
 pub struct GetOwnedEventUseCase {
     event_queries: Arc<dyn EventQueries>,
+    ticket_queries: Arc<dyn TicketQueries>,
 }
 
 impl GetOwnedEventUseCase {
-    pub fn new(event_queries: Arc<dyn EventQueries>) -> Self {
-        Self { event_queries }
+    pub fn new(
+        event_queries: Arc<dyn EventQueries>,
+        ticket_queries: Arc<dyn TicketQueries>,
+    ) -> Self {
+        Self {
+            event_queries,
+            ticket_queries,
+        }
     }
 
     pub async fn execute(&self, input: GetOwnedEventInput) -> Result<OwnedEventOutput, AppError> {
@@ -92,7 +111,10 @@ impl GetOwnedEventUseCase {
             .await?
             .filter(|view| view.owner_id == input.actor.user_id())
             .ok_or(EventError::NotFound)?;
-        Ok(OwnedEventOutput { event: view.into() })
+        let occupied = self.ticket_queries.occupied_seats(&id).await?;
+        Ok(OwnedEventOutput {
+            event: (view, occupied).into(),
+        })
     }
 }
 
@@ -105,7 +127,9 @@ mod tests {
     use domain::shared::unit_of_work::UnitOfWork;
     use infra::persistence::in_memory_unit_of_work::InMemoryUnitOfWork;
     use infra::queries::event::in_memory_event_queries::InMemoryEventQueries;
+    use infra::queries::ticket::in_memory_ticket_queries::InMemoryTicketQueries;
     use infra::repository::event::in_memory_event_repository::InMemoryEventRepository;
+    use infra::repository::ticket::in_memory_ticket_repository::InMemoryTicketRepository;
 
     use super::*;
 
@@ -128,7 +152,13 @@ mod tests {
         events.save(tx.as_mut(), &event).await.unwrap();
         tx.commit().await.unwrap();
         let queries = Arc::new(InMemoryEventQueries::new(events));
-        (GetOwnedEventUseCase::new(queries), event.id().clone())
+        let ticket_queries = Arc::new(InMemoryTicketQueries::new(Arc::new(
+            InMemoryTicketRepository::new(),
+        )));
+        (
+            GetOwnedEventUseCase::new(queries, ticket_queries),
+            event.id().clone(),
+        )
     }
 
     fn input(user_id: UserId, role: Role, event_id: &str) -> GetOwnedEventInput {
@@ -155,6 +185,7 @@ mod tests {
         assert_eq!(event.cancelled_at, None);
         assert_eq!(event.status, "draft");
         assert_eq!(event.price_cents, 10_000);
+        assert_eq!((event.occupied_seats, event.available_seats), (0, 2));
     }
 
     #[tokio::test]

@@ -17,8 +17,17 @@ const MESSAGES: ReadonlyMap<string, string> = new Map([
   ["event_already_published", "Evento já publicado"],
   ["event_not_published", "Somente eventos publicados podem ser cancelados"],
   ["event_not_found", "Evento não encontrado"],
+  ["capacity_below_occupied", "A lotação não pode ser menor que as vagas ocupadas"],
 ]);
 
-export function eventMessageFor(code: string): string {
-  return MESSAGES.get(code) ?? UNEXPECTED_ERROR;
+/**
+ * `params` are the numeric members of the error: the capacity message shows how
+ * many seats are occupied.
+ */
+export function eventMessageFor(code: string, params?: Readonly<Record<string, number>>): string {
+  const message = MESSAGES.get(code) ?? UNEXPECTED_ERROR;
+  if (code === "capacity_below_occupied" && params?.occupiedSeats !== undefined) {
+    return `${message} (${params.occupiedSeats})`;
+  }
+  return message;
 }

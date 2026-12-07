@@ -56,7 +56,7 @@ function problemsOf(failure: unknown): Problems {
   if (failure.fields) {
     const fields = Object.entries(failure.fields).map(([field, code]) => [
       field,
-      eventMessageFor(code),
+      eventMessageFor(code, failure.params),
     ]);
     return { fields: Object.fromEntries(fields) };
   }

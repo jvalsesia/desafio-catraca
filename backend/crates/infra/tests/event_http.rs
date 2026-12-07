@@ -8,10 +8,18 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
+use chrono::Utc;
 use domain::account::{Email, PasswordHash, Role, User, UserId, UserName, UserRepository};
+use domain::event::Price;
+use domain::shared::unit_of_work::UnitOfWork;
 use domain::system::DatabaseStatus;
+use domain::ticket::{
+    Buyer, Purchase, Ticket, TicketCode, TicketId, TicketRepository, TicketStatus,
+};
+use infra::persistence::in_memory_unit_of_work::InMemoryUnitOfWork;
 use infra::repository::account::in_memory_user_repository::InMemoryUserRepository;
 use infra::repository::event::in_memory_event_repository::InMemoryEventRepository;
+use infra::repository::ticket::in_memory_ticket_repository::InMemoryTicketRepository;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -23,14 +31,16 @@ struct App {
     router: Router,
     users: Arc<InMemoryUserRepository>,
     events: Arc<InMemoryEventRepository>,
+    tickets: Arc<InMemoryTicketRepository>,
 }
 
 fn app() -> App {
-    let (router, users, _, events) = support::assemble(DatabaseStatus::Up);
+    let (router, users, _, events, tickets) = support::assemble(DatabaseStatus::Up);
     App {
         router,
         users,
         events,
+        tickets,
     }
 }
 
@@ -164,7 +174,7 @@ async fn create_route_returns_201_with_event() {
 
     assert_eq!(status, StatusCode::CREATED);
     let event = body["event"].as_object().unwrap();
-    assert_eq!(event.len(), 9, "{body}");
+    assert_eq!(event.len(), 11, "{body}");
     assert!(event["id"].as_str().unwrap().starts_with("evt_"));
     assert_eq!(event["status"], "draft");
     assert_eq!(event["priceCents"], 10_000);
@@ -172,6 +182,8 @@ async fn create_route_returns_201_with_event() {
     assert_eq!(event["startsAt"], "2099-12-05T21:00:00-03:00");
     assert!(event["createdAt"].as_str().unwrap().ends_with("-03:00"));
     assert_eq!(event["cancelledAt"], Value::Null);
+    assert_eq!(event["occupiedSeats"], 0);
+    assert_eq!(event["availableSeats"], 2);
 }
 
 #[tokio::test]
@@ -313,4 +325,159 @@ async fn list_route_pages_the_callers_events() {
     let (status, body) = call(&app, Method::GET, &uri, &cookie, None).await.unwrap();
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body, json!({"error": "invalid_request"}));
+}
+
+/// Stores a ticket of `event` (the last path segment of `uri`) in `status`.
+async fn add_ticket(app: &App, uri: &str, status: TicketStatus) -> TestResult<()> {
+    let id = uri.rsplit('/').next().ok_or("no event id")?;
+    let purchase = Purchase::create(
+        domain::event::EventId::parse(id)?,
+        Buyer::Participant(UserId::generate()),
+        Price::from_trusted(10_000),
+        Utc::now(),
+    );
+    let ticket = Ticket::restore(
+        TicketId::generate(),
+        TicketCode::generate(),
+        status,
+        purchase,
+        None,
+    );
+    let mut tx = InMemoryUnitOfWork::new().begin().await?;
+    app.tickets.save(tx.as_mut(), &ticket).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn event_routes_show_seats() {
+    let app = app();
+    let cookie = organizer(&app).await.unwrap();
+    let event = draft(&app, &cookie).await.unwrap();
+    let (_, published) = call(
+        &app,
+        Method::POST,
+        &format!("{event}/publish"),
+        &cookie,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(published["event"]["occupiedSeats"], 0);
+    assert_eq!(published["event"]["availableSeats"], 2);
+    add_ticket(&app, &event, TicketStatus::Pending)
+        .await
+        .unwrap();
+    add_ticket(&app, &event, TicketStatus::Declined)
+        .await
+        .unwrap();
+
+    let (status, body) = call(&app, Method::GET, &event, &cookie, None)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["event"]["occupiedSeats"], 1);
+    assert_eq!(body["event"]["availableSeats"], 1);
+
+    add_ticket(&app, &event, TicketStatus::Confirmed)
+        .await
+        .unwrap();
+    let (_, body) = call(&app, Method::GET, &event, &cookie, None)
+        .await
+        .unwrap();
+    assert_eq!(body["event"]["occupiedSeats"], 2);
+    assert_eq!(body["event"]["availableSeats"], 0);
+
+    let (status, body) = call(&app, Method::PUT, &event, &cookie, Some(&base_body()))
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["event"]["occupiedSeats"], 2);
+    assert_eq!(body["event"]["availableSeats"], 0);
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("{event}/cancel"),
+        &cookie,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["event"]["status"], "cancelled");
+    assert_eq!(body["event"]["occupiedSeats"], 0);
+    assert_eq!(body["event"]["availableSeats"], 0);
+    let (_, body) = call(&app, Method::GET, &event, &cookie, None)
+        .await
+        .unwrap();
+    assert_eq!(body["event"]["occupiedSeats"], 0);
+    assert_eq!(body["event"]["availableSeats"], 0);
+}
+
+#[tokio::test]
+async fn edit_route_reports_capacity_below_occupied() {
+    let app = app();
+    let cookie = organizer(&app).await.unwrap();
+    let event = draft(&app, &cookie).await.unwrap();
+    let mut grown = base_body();
+    grown["capacity"] = json!(5);
+    call(&app, Method::PUT, &event, &cookie, Some(&grown))
+        .await
+        .unwrap();
+    for status in [
+        TicketStatus::Pending,
+        TicketStatus::Confirmed,
+        TicketStatus::Confirmed,
+        TicketStatus::Declined,
+    ] {
+        add_ticket(&app, &event, status).await.unwrap();
+    }
+    let mut smaller = base_body();
+    smaller["capacity"] = json!(2);
+
+    let (status, raw, _) = send(
+        &app,
+        Method::PUT,
+        &event,
+        Some(&cookie),
+        Some(&smaller.to_string()),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        raw,
+        r#"{"error":"validation_failed","fields":{"capacity":"capacity_below_occupied"},"occupiedSeats":3}"#
+    );
+    let (_, body) = call(&app, Method::GET, &event, &cookie, None)
+        .await
+        .unwrap();
+    assert_eq!(body["event"]["capacity"], 5);
+
+    // Other capacity errors keep the plain envelope.
+    smaller["capacity"] = json!(0);
+    let (status, raw, _) = send(
+        &app,
+        Method::PUT,
+        &event,
+        Some(&cookie),
+        Some(&smaller.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        raw,
+        r#"{"error":"validation_failed","fields":{"capacity":"invalid_capacity"}}"#
+    );
+
+    smaller["capacity"] = json!(3);
+    let (status, body) = call(&app, Method::PUT, &event, &cookie, Some(&smaller))
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["event"]["capacity"], 3);
+    assert_eq!(body["event"]["availableSeats"], 0);
 }
