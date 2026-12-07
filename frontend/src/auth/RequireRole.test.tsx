@@ -29,15 +29,23 @@ describe("RequireRole", () => {
   });
 
   it.each([
-    [organizer, "/organizer/events", "Meus eventos", "Nenhum evento cadastrado"],
+    [organizer, "/organizer/events", "Meus eventos", "Você ainda não criou eventos"],
     [participant, "/my-tickets", "Meus ingressos", "Você ainda não tem ingressos"],
   ])("renders the page for the right role (%#)", async (user, path, title, empty) => {
-    stubBackend({ user });
+    stubBackend({
+      user,
+      answers: {
+        "GET /api/organizer/events?page=1&pageSize=100": {
+          status: 200,
+          body: { items: [], page: 1, pageSize: 100, total: 0 },
+        },
+      },
+    });
 
     renderApp(path);
 
     expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
-    expect(screen.getByText(empty)).toBeInTheDocument();
+    expect(await screen.findByText(empty)).toBeInTheDocument();
   });
 
   it("sends an expired session to login", async () => {

@@ -3,6 +3,7 @@ import { RequireRole } from "./auth/RequireRole";
 import { AppLayout } from "./layout/AppLayout";
 import { LoginPage } from "./pages/LoginPage";
 import { MyTicketsPage } from "./pages/MyTicketsPage";
+import { NewEventPage } from "./pages/NewEventPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { OrganizerEventsPage } from "./pages/OrganizerEventsPage";
 import { SignupPage } from "./pages/SignupPage";
@@ -26,6 +27,7 @@ export const routes: RouteObject[] = [
         element: <RequireRole role="organizer" />,
         children: [
           { path: "events", element: <OrganizerEventsPage /> },
+          { path: "events/new", element: <NewEventPage /> },
           { path: "*", element: <NotFoundPage /> },
         ],
       },
