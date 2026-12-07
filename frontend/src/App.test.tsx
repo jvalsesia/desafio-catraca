@@ -4,16 +4,33 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { renderApp, stubBackend } from "./test/app";
 
 beforeEach(() => {
-  stubBackend();
+  stubBackend({ answers: { "GET /api/storefront/events": { status: 200, body: { items: [] } } } });
 });
 
 describe("App routes", () => {
-  it("renders layout header and storefront placeholder at /", () => {
+  it("renders layout header and the storefront at /", async () => {
     renderApp("/");
 
     expect(screen.getByRole("link", { name: "Catraca" })).toHaveAttribute("href", "/");
     expect(screen.getByRole("heading", { name: "Eventos à venda" })).toBeInTheDocument();
-    expect(screen.getByText("Nenhum evento à venda no momento")).toBeInTheDocument();
+    expect(await screen.findByText("Nenhum evento à venda no momento")).toBeInTheDocument();
+  });
+
+  it("registers the event page at /events/:eventId", async () => {
+    stubBackend({
+      answers: {
+        "GET /api/storefront/events/evt_zzzzzzzzzz": {
+          status: 404,
+          body: { error: "event_not_available" },
+        },
+      },
+    });
+
+    renderApp("/events/evt_zzzzzzzzzz");
+
+    expect(
+      await screen.findByRole("heading", { name: "Evento não disponível" }),
+    ).toBeInTheDocument();
   });
 
   it("renders not-found page on unknown route", () => {

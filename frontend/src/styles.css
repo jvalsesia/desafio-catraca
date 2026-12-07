@@ -238,3 +238,44 @@ button.danger {
   background: #ffffff;
   border-radius: 8px;
 }
+
+.event-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.event-card {
+  height: 100%;
+  padding: 1rem;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+}
+
+.event-card h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.event-card p {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
+.sold-out {
+  font-weight: 600;
+  color: #a40e26;
+}
+
+.purchase-area {
+  margin-top: 1.5rem;
+  max-width: 24rem;
+}
+
+.ticket-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.05em;
+}

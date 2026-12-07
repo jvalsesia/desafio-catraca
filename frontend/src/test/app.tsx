@@ -63,8 +63,11 @@ export function stubBackend({ user = null, answers = {} }: Backend = {}) {
   return fetchMock;
 }
 
-export function renderApp(path: string) {
-  const router = createMemoryRouter(routes, { initialEntries: [path] });
+/** `state` is the navigation state of the first entry, as `navigate(..., { state })` sets it. */
+export function renderApp(path: string, state?: unknown) {
+  const router = createMemoryRouter(routes, {
+    initialEntries: [state === undefined ? path : { pathname: path, state }],
+  });
   render(
     <AuthProvider>
       <RouterProvider router={router} />

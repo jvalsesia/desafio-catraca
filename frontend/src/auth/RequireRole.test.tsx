@@ -39,6 +39,7 @@ describe("RequireRole", () => {
           status: 200,
           body: { items: [], page: 1, pageSize: 100, total: 0 },
         },
+        "GET /api/storefront/tickets": { status: 200, body: { items: [] } },
       },
     });
 
