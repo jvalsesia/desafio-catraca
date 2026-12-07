@@ -2,7 +2,7 @@
 
 Venda de ingressos para eventos pequenos (shows em bar, workshops, meetups). Este repositório contém o MVP construído em modo agente a partir do brief da fundadora ([project-intent.txt](project-intent.txt)): um PRD que liga as features, spec, plano e contrato por feature, e relatórios de avaliação feitos por um agente separado de quem implementou.
 
-> **Status:** em construção. A F01 (Foundation and Harness) entrega o ambiente: os três comandos abaixo, o banco com migrations e seed, o health check e a casca do frontend. A F02 (Accounts and Access) entrega cadastro, login, logout, sessões e o controle de acesso à área do organizador e a "Meus ingressos". A F03 (Event Management) entrega a área do organizador: "Meus eventos", criação, edição, publicação e cancelamento de eventos. As demais features entram wave a wave. O andamento de cada feature está em [docs/prd_progress.json](docs/prd_progress.json).
+> **Status:** em construção. A F01 (Foundation and Harness) entrega o ambiente: os três comandos abaixo, o banco com migrations e seed, o health check e a casca do frontend. A F02 (Accounts and Access) entrega cadastro, login, logout, sessões e o controle de acesso à área do organizador e a "Meus ingressos". A F03 (Event Management) entrega a área do organizador: "Meus eventos", criação, edição, publicação e cancelamento de eventos. A F04 (Ticketing Core) entrega o ingresso, a regra de lotação e o gateway de pagamento simulado. A F05 (Storefront and My Tickets) entrega a vitrine pública, a página de cada evento com a compra do participante e "Meus ingressos". As demais features entram wave a wave. O andamento de cada feature está em [docs/prd_progress.json](docs/prd_progress.json).
 
 ## Como rodar
 
@@ -66,8 +66,8 @@ Cada feature tem uma pasta com `spec.md`, `plan.md`, `contract.md` e os relatór
 | F01 Foundation and Harness | 1 | [docs/F01-foundation-and-harness/](docs/F01-foundation-and-harness/) |
 | F02 Accounts and Access | 2 | [docs/F02-accounts-and-access/](docs/F02-accounts-and-access/) |
 | F03 Event Management | 3 | [docs/F03-event-management/](docs/F03-event-management/) |
-| F04 Ticketing Core | 4 | `docs/F04-ticketing-core/` (a gerar) |
-| F05 Storefront and My Tickets | 5 | `docs/F05-storefront-and-my-tickets/` (a gerar) |
+| F04 Ticketing Core | 4 | [docs/F04-ticketing-core/](docs/F04-ticketing-core/) |
+| F05 Storefront and My Tickets | 5 | [docs/F05-storefront-and-my-tickets/](docs/F05-storefront-and-my-tickets/) |
 | F06 Partner API | 5 | `docs/F06-partner-api/` (a gerar) |
 | F07 Check-in | 5 | `docs/F07-check-in/` (a gerar) |
 | F08 Event Dashboard | 5 | `docs/F08-event-dashboard/` (a gerar) |
@@ -93,6 +93,11 @@ Cada feature tem uma pasta com `spec.md`, `plan.md`, `contract.md` e os relatór
 **Eventos do organizador.**
 - **Uma trava por evento nas mudanças:** editar, publicar e cancelar leem o evento com `SELECT … FOR UPDATE` e salvam na mesma transação, aberta pelo caso de uso. Duas ações simultâneas no mesmo evento (um clique duplo, publicar e cancelar ao mesmo tempo) entram uma de cada vez, e a segunda já vê o estado novo. A compra de ingressos usa a mesma trava.
 - **404 de verdade no evento de outro organizador:** antes de servir `/organizer/events/{id}`, o nginx pergunta à API se a conta logada é a dona. Se não for (ou se o evento não existir), a página responde `404`, com o mesmo documento do SPA e nenhum dado do evento, e o `curl` vê o mesmo status que o navegador.
+
+**Vitrine e compra (F05).**
+- **404 de verdade em `/events/{id}`:** antes de servir a página pública de um evento, o nginx pergunta à API (`GET /api/storefront/events/{id}`). Evento à venda responde `200` com o SPA; rascunho, cancelado, inexistente ou id malformado responde `404`, com o mesmo documento do SPA (que mostra "Evento não disponível") e nenhum dado do evento. Qualquer outro caminho abaixo de `/events/` também é `404`. O `curl` e o navegador veem o mesmo status.
+- **Número do cartão:** a página remove os espaços e exige 16 dígitos antes de enviar ("O número do cartão precisa ter 16 dígitos"); a API continua estrita e recusa qualquer coisa que não sejam exatamente 16 dígitos. A normalização é uma conveniência do formulário, não uma segunda regra da API.
+- **Leituras da vitrine em uma feature própria:** a lista, o detalhe e "Meus ingressos" ficam num porto de leitura próprio (`StorefrontQueries`), sem tocar nas consultas de eventos e de ingressos, para que as features da mesma wave não conflitem. As listas não têm paginação.
 
 **Avaliação isolada do implementador.** Cada feature é implementada por um agente e avaliada contra o seu `contract.md` por outro agente, com contexto vazio: um subagente novo (`ironclad:evaluator`) ou outra sessão. Cada avaliação gera um `eval-report-<timestamp>.md` novo, com data, commit avaliado, ferramenta e modelo, e o veredito de cada item com evidência. Um relatório nunca é alterado depois de commitado: um item reprovado volta para correção e gera um relatório novo.
 
