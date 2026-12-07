@@ -38,13 +38,13 @@
       "dependencies": [
         "F02"
       ],
-      "status": "implemented",
+      "status": "done",
       "cycles": 0,
       "failure_reason": null,
-      "report_path": null,
+      "report_path": "docs/F03-event-management/eval-report-2026-12-07T16-56-32Z.md",
       "started_at": "2026-12-07T16:37:17Z",
-      "updated_at": "2026-12-07T16:55:32Z",
-      "completed_at": null
+      "updated_at": "2026-12-07T17:04:19Z",
+      "completed_at": "2026-12-07T17:04:19Z"
     },
     "F04": {
       "name": "Ticketing Core",
