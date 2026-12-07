@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 domain.workspace = true
 
+chrono.workspace = true
 serde.workspace = true
 
 # Tests run against the in-memory fakes that live in `infra`.

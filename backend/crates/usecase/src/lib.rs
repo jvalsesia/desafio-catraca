@@ -2,4 +2,5 @@
 //! rules live in `domain`, I/O lives in `infra`.
 
 pub mod account;
+pub mod event;
 pub mod system;
