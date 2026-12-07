@@ -15,9 +15,11 @@ use infra::http::router::{HttpDeps, build_router};
 use infra::persistence::in_memory_unit_of_work::InMemoryUnitOfWork;
 use infra::queries::event::in_memory_event_queries::InMemoryEventQueries;
 use infra::queries::system::in_memory_system_queries::InMemorySystemQueries;
+use infra::queries::ticket::in_memory_ticket_queries::InMemoryTicketQueries;
 use infra::repository::account::in_memory_session_repository::InMemorySessionRepository;
 use infra::repository::account::in_memory_user_repository::InMemoryUserRepository;
 use infra::repository::event::in_memory_event_repository::InMemoryEventRepository;
+use infra::repository::ticket::in_memory_ticket_repository::InMemoryTicketRepository;
 use usecase::account::authenticate_account::AuthenticateAccountUseCase;
 use usecase::account::check_access_account::CheckAccessAccountUseCase;
 use usecase::account::get_current_account::GetCurrentAccountUseCase;
@@ -34,12 +36,14 @@ use usecase::system::check_health::CheckHealthUseCase;
 
 pub const SESSION_TTL: Duration = Duration::from_secs(604_800);
 
-/// The router, with the account store, the clock and the event store behind it.
+/// The router, with the account store, the clock, the event store and the
+/// ticket store behind it.
 pub type Parts = (
     Router,
     Arc<InMemoryUserRepository>,
     Arc<FixedClockGateway>,
     Arc<InMemoryEventRepository>,
+    Arc<InMemoryTicketRepository>,
 );
 
 pub fn assemble(status: DatabaseStatus) -> Parts {
@@ -51,6 +55,8 @@ pub fn assemble(status: DatabaseStatus) -> Parts {
     let unit_of_work = Arc::new(InMemoryUnitOfWork::new());
     let events = Arc::new(InMemoryEventRepository::new());
     let event_queries = Arc::new(InMemoryEventQueries::new(events.clone()));
+    let tickets = Arc::new(InMemoryTicketRepository::new());
+    let ticket_queries = Arc::new(InMemoryTicketQueries::new(tickets.clone()));
     let deps = HttpDeps {
         check_health: Arc::new(CheckHealthUseCase::new(Arc::new(
             InMemorySystemQueries::new(status),
@@ -89,24 +95,30 @@ pub fn assemble(status: DatabaseStatus) -> Parts {
         edit_event: Arc::new(EditEventUseCase::new(
             unit_of_work.clone(),
             events.clone(),
+            tickets.clone(),
             clock.clone(),
         )),
         publish_event: Arc::new(PublishEventUseCase::new(
             unit_of_work.clone(),
             events.clone(),
+            tickets.clone(),
             clock.clone(),
         )),
         cancel_event: Arc::new(CancelEventUseCase::new(
             unit_of_work,
             events.clone(),
+            tickets.clone(),
             clock.clone(),
         )),
-        get_owned_event: Arc::new(GetOwnedEventUseCase::new(event_queries.clone())),
+        get_owned_event: Arc::new(GetOwnedEventUseCase::new(
+            event_queries.clone(),
+            ticket_queries,
+        )),
         list_owned_events: Arc::new(ListOwnedEventsUseCase::new(event_queries)),
     };
     let router = build_router(&deps).layer(from_fn_with_state(
         deps.authenticate_account.clone(),
         authenticate,
     ));
-    (router, users, clock, events)
+    (router, users, clock, events, tickets)
 }

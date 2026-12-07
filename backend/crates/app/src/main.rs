@@ -17,6 +17,7 @@ use domain::account::{
 use domain::event::{EventQueries, EventRepository};
 use domain::shared::unit_of_work::UnitOfWork;
 use domain::system::SystemQueries;
+use domain::ticket::{TicketQueries, TicketRepository};
 use infra::gateway::argon2_password_hasher_gateway::Argon2PasswordHasherGateway;
 use infra::gateway::random_session_token_gateway::RandomSessionTokenGateway;
 use infra::gateway::system_clock_gateway::SystemClockGateway;
@@ -26,9 +27,11 @@ use infra::persistence::pg_unit_of_work::PgUnitOfWork;
 use infra::persistence::seed_runner::SqlSeedRunner;
 use infra::queries::event::pg_event_queries::PgEventQueries;
 use infra::queries::system::pg_system_queries::PgSystemQueries;
+use infra::queries::ticket::pg_ticket_queries::PgTicketQueries;
 use infra::repository::account::pg_session_repository::PgSessionRepository;
 use infra::repository::account::pg_user_repository::PgUserRepository;
 use infra::repository::event::pg_event_repository::PgEventRepository;
+use infra::repository::ticket::pg_ticket_repository::PgTicketRepository;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
@@ -93,7 +96,9 @@ async fn serve(config: &Config, pool: PgPool) -> anyhow::Result<()> {
     let sessions: Arc<dyn SessionRepository> = Arc::new(PgSessionRepository::new(pool.clone()));
     let unit_of_work: Arc<dyn UnitOfWork> = Arc::new(PgUnitOfWork::new(pool.clone()));
     let events: Arc<dyn EventRepository> = Arc::new(PgEventRepository::new(pool.clone()));
-    let event_queries: Arc<dyn EventQueries> = Arc::new(PgEventQueries::new(pool));
+    let event_queries: Arc<dyn EventQueries> = Arc::new(PgEventQueries::new(pool.clone()));
+    let tickets: Arc<dyn TicketRepository> = Arc::new(PgTicketRepository::new(pool.clone()));
+    let ticket_queries: Arc<dyn TicketQueries> = Arc::new(PgTicketQueries::new(pool));
     let hasher: Arc<dyn PasswordHasherGateway> = Arc::new(Argon2PasswordHasherGateway::new());
     let tokens: Arc<dyn SessionTokenGateway> = Arc::new(RandomSessionTokenGateway::new());
     let clock: Arc<dyn ClockGateway> = Arc::new(SystemClockGateway::new());
@@ -136,15 +141,25 @@ async fn serve(config: &Config, pool: PgPool) -> anyhow::Result<()> {
         edit_event: Arc::new(EditEventUseCase::new(
             unit_of_work.clone(),
             events.clone(),
+            tickets.clone(),
             clock.clone(),
         )),
         publish_event: Arc::new(PublishEventUseCase::new(
             unit_of_work.clone(),
             events.clone(),
+            tickets.clone(),
             clock.clone(),
         )),
-        cancel_event: Arc::new(CancelEventUseCase::new(unit_of_work, events, clock)),
-        get_owned_event: Arc::new(GetOwnedEventUseCase::new(event_queries.clone())),
+        cancel_event: Arc::new(CancelEventUseCase::new(
+            unit_of_work,
+            events,
+            tickets,
+            clock,
+        )),
+        get_owned_event: Arc::new(GetOwnedEventUseCase::new(
+            event_queries.clone(),
+            ticket_queries,
+        )),
         list_owned_events: Arc::new(ListOwnedEventsUseCase::new(event_queries)),
     };
 

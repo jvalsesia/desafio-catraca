@@ -10,10 +10,12 @@ use domain::account::{
 use domain::event::{EventRepository, RawEventDetails};
 use domain::shared::errors::AppError;
 use domain::shared::unit_of_work::UnitOfWork;
+use domain::ticket::TicketRepository;
 use infra::gateway::system_clock_gateway::SystemClockGateway;
 use infra::persistence::pg_unit_of_work::PgUnitOfWork;
 use infra::repository::account::pg_user_repository::PgUserRepository;
 use infra::repository::event::pg_event_repository::PgEventRepository;
+use infra::repository::ticket::pg_ticket_repository::PgTicketRepository;
 use sqlx::PgPool;
 use usecase::event::cancel_event::{CancelEventInput, CancelEventUseCase};
 use usecase::event::create_event::{CreateEventInput, CreateEventUseCase};
@@ -39,16 +41,18 @@ impl App {
         );
         PgUserRepository::new(pool.clone()).save(&user).await?;
         let uow: Arc<dyn UnitOfWork> = Arc::new(PgUnitOfWork::new(pool.clone()));
-        let events: Arc<dyn EventRepository> = Arc::new(PgEventRepository::new(pool));
+        let events: Arc<dyn EventRepository> = Arc::new(PgEventRepository::new(pool.clone()));
+        let tickets: Arc<dyn TicketRepository> = Arc::new(PgTicketRepository::new(pool));
         let clock: Arc<dyn ClockGateway> = Arc::new(SystemClockGateway::new());
         Ok(Self {
             create: CreateEventUseCase::new(uow.clone(), events.clone(), clock.clone()),
             publish: Arc::new(PublishEventUseCase::new(
                 uow.clone(),
                 events.clone(),
+                tickets.clone(),
                 clock.clone(),
             )),
-            cancel: Arc::new(CancelEventUseCase::new(uow, events, clock)),
+            cancel: Arc::new(CancelEventUseCase::new(uow, events, tickets, clock)),
             organizer: Actor::create(user.id(), Role::Organizer),
         })
     }
