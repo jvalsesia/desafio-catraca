@@ -1,0 +1,137 @@
+use axum::Json;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use domain::shared::errors::{AppError, ErrorKind};
+use serde::Serialize;
+
+/// Central error mapper — the only place that knows about status codes.
+///
+/// Every error leaves the API as `{"error":"<snake_case_code>"}`. Handlers
+/// return `Result<_, HttpError>` and use `?`; they never pick a status.
+#[derive(Debug)]
+pub enum HttpError {
+    /// The request did not have the expected shape (malformed JSON, missing
+    /// field, wrong type). Raised by the extractors in `extract.rs`.
+    InvalidRequest(String),
+    App(AppError),
+}
+
+impl From<AppError> for HttpError {
+    fn from(err: AppError) -> Self {
+        Self::App(err)
+    }
+}
+
+impl From<JsonRejection> for HttpError {
+    fn from(rejection: JsonRejection) -> Self {
+        Self::InvalidRequest(rejection.body_text())
+    }
+}
+
+impl From<QueryRejection> for HttpError {
+    fn from(rejection: QueryRejection) -> Self {
+        Self::InvalidRequest(rejection.body_text())
+    }
+}
+
+#[derive(Serialize)]
+struct ErrorBody {
+    error: &'static str,
+}
+
+const fn status_of(kind: ErrorKind) -> StatusCode {
+    match kind {
+        ErrorKind::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorKind::NotFound => StatusCode::NOT_FOUND,
+        ErrorKind::Conflict => StatusCode::CONFLICT,
+        ErrorKind::Forbidden => StatusCode::FORBIDDEN,
+        ErrorKind::Unauthorized => StatusCode::UNAUTHORIZED,
+        ErrorKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorKind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+impl IntoResponse for HttpError {
+    fn into_response(self) -> Response {
+        let (status, code) = match self {
+            Self::InvalidRequest(detail) => {
+                tracing::debug!(detail = %detail, "invalid request");
+                (StatusCode::UNPROCESSABLE_ENTITY, "invalid_request")
+            }
+            Self::App(err) => {
+                match err.kind() {
+                    // Log the cause; never leak it to the caller.
+                    ErrorKind::Internal => tracing::error!(error = ?err, "internal error"),
+                    ErrorKind::Unavailable => tracing::warn!(error = %err, "unavailable"),
+                    _ => {}
+                }
+                (status_of(err.kind()), err.code())
+            }
+        };
+        (status, Json(ErrorBody { error: code })).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+
+    use super::*;
+
+    async fn render(err: HttpError) -> (StatusCode, String) {
+        let response = err.into_response();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn http_error_maps_each_kind_to_status() {
+        let cases = [
+            (
+                ErrorKind::Invalid,
+                "invalid",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (ErrorKind::NotFound, "not_found", StatusCode::NOT_FOUND),
+            (ErrorKind::Conflict, "conflict", StatusCode::CONFLICT),
+            (ErrorKind::Forbidden, "forbidden", StatusCode::FORBIDDEN),
+            (
+                ErrorKind::Unauthorized,
+                "unauthorized",
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                ErrorKind::Unavailable,
+                "unavailable",
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (
+                ErrorKind::Internal,
+                "internal_error",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+        ];
+        for (kind, code, expected) in cases {
+            let (status, body) = render(AppError::new(kind, code, "message").into()).await;
+            assert_eq!(status, expected, "{kind:?}");
+            assert_eq!(body, format!(r#"{{"error":"{code}"}}"#), "{kind:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_request_maps_to_422_invalid_request() {
+        let (status, body) = render(HttpError::InvalidRequest("missing field".into())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body, r#"{"error":"invalid_request"}"#);
+    }
+
+    #[tokio::test]
+    async fn internal_error_does_not_leak_the_cause() {
+        let err = AppError::internal(std::io::Error::other("secret detail"));
+        let (status, body) = render(err.into()).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, r#"{"error":"internal_error"}"#);
+    }
+}

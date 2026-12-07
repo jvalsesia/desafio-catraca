@@ -1,0 +1,108 @@
+# Catraca local environment. Driven by ./scripts/up.sh, ./scripts/down.sh and
+# ./scripts/gates.sh. Every setting is inline or has a default: no .env file
+# and no secret is needed. The payment gateway is the built-in simulator.
+name: catraca
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: catraca
+      POSTGRES_PASSWORD: catraca
+      POSTGRES_DB: catraca
+      TZ: America/Sao_Paulo
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catraca -d catraca"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    image: catraca-api:local
+    environment:
+      DATABASE_URL: postgres://catraca:catraca@db:5432/catraca
+      PORT: "8080"
+      SEEDS_DIR: /app/seeds
+      RUST_LOG: ${CATRACA_LOG:-info}
+      TZ: America/Sao_Paulo
+    depends_on:
+      db:
+        condition: service_healthy
+    # Healthy only after migrations and the seed ran and the server listens.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    image: catraca-web:local
+    ports:
+      - "${CATRACA_PORT:-3000}:80"
+    environment:
+      TZ: America/Sao_Paulo
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 2s
+
+  # ── profile `gates`: throwaway test database + the gates runner ──────────
+  test-db:
+    profiles: ["gates"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: catraca
+      POSTGRES_PASSWORD: catraca
+      POSTGRES_DB: catraca
+      TZ: America/Sao_Paulo
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catraca -d catraca"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 3s
+
+  gates:
+    profiles: ["gates"]
+    build:
+      context: .
+      dockerfile: docker/gates.Dockerfile
+    image: catraca-gates:local
+    working_dir: /workspace
+    environment:
+      DATABASE_URL: postgres://catraca:catraca@test-db:5432/catraca
+      CARGO_TARGET_DIR: /cargo-target
+      FRONTEND_BUILD_DIR: /build/frontend
+      TZ: America/Sao_Paulo
+      CI: "true"
+    volumes:
+      - ./:/workspace
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/cargo-target
+      - frontend-node-modules:/build/frontend/node_modules
+    depends_on:
+      test-db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  cargo-registry:
+  cargo-target:
+  frontend-node-modules:

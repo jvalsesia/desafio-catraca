@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# One version per dependency for the whole workspace. A crate only gets what
+# its own Cargo.toml lists — that is how the dependency rule is enforced.
+[workspace.dependencies]
+domain = { path = "crates/domain" }
+usecase = { path = "crates/usecase" }
+infra = { path = "crates/infra" }
+
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "migrate", "macros", "derive"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "fs"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+expect_used = "deny"
+print_stderr = "deny"   # log with `tracing`, not println!/eprintln!
+print_stdout = "deny"
+todo = "deny"
+unwrap_used = "deny"
+
+# Keeps the cold Docker build inside the 10-minute start budget (spec A3).
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+strip = true
