@@ -14,6 +14,10 @@ export interface OrganizerEvent {
   status: EventStatus;
   createdAt: string;
   cancelledAt: string | null;
+  /** `pending` + `confirmed` tickets. */
+  occupiedSeats: number;
+  /** Capacity minus the occupied seats; 0 for a cancelled event. */
+  availableSeats: number;
 }
 
 export type EventSummary = Pick<OrganizerEvent, "id" | "name" | "startsAt" | "venue" | "status">;
