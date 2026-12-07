@@ -6,3 +6,4 @@ pub mod account;
 pub mod event;
 pub mod shared;
 pub mod system;
+pub mod ticket;
