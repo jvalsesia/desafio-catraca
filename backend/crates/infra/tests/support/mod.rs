@@ -6,8 +6,11 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::middleware::from_fn_with_state;
+use chrono::TimeDelta;
 use domain::system::DatabaseStatus;
+use domain::ticket::PaymentDecision;
 use infra::gateway::fixed_clock_gateway::FixedClockGateway;
+use infra::gateway::fixed_payment_gateway::FixedPaymentGateway;
 use infra::gateway::in_memory_password_hasher_gateway::InMemoryPasswordHasherGateway;
 use infra::gateway::in_memory_session_token_gateway::InMemorySessionTokenGateway;
 use infra::http::middleware::auth::authenticate;
@@ -19,6 +22,7 @@ use infra::queries::ticket::in_memory_ticket_queries::InMemoryTicketQueries;
 use infra::repository::account::in_memory_session_repository::InMemorySessionRepository;
 use infra::repository::account::in_memory_user_repository::InMemoryUserRepository;
 use infra::repository::event::in_memory_event_repository::InMemoryEventRepository;
+use infra::repository::ticket::in_memory_payment_attempt_repository::InMemoryPaymentAttemptRepository;
 use infra::repository::ticket::in_memory_ticket_repository::InMemoryTicketRepository;
 use usecase::account::authenticate_account::AuthenticateAccountUseCase;
 use usecase::account::check_access_account::CheckAccessAccountUseCase;
@@ -33,6 +37,7 @@ use usecase::event::get_owned_event::GetOwnedEventUseCase;
 use usecase::event::list_owned_events::ListOwnedEventsUseCase;
 use usecase::event::publish_event::PublishEventUseCase;
 use usecase::system::check_health::CheckHealthUseCase;
+use usecase::ticket::purchase_ticket::PurchaseTicketUseCase;
 
 pub const SESSION_TTL: Duration = Duration::from_secs(604_800);
 
@@ -105,7 +110,7 @@ pub fn assemble(status: DatabaseStatus) -> Parts {
             clock.clone(),
         )),
         cancel_event: Arc::new(CancelEventUseCase::new(
-            unit_of_work,
+            unit_of_work.clone(),
             events.clone(),
             tickets.clone(),
             clock.clone(),
@@ -115,6 +120,17 @@ pub fn assemble(status: DatabaseStatus) -> Parts {
             ticket_queries,
         )),
         list_owned_events: Arc::new(ListOwnedEventsUseCase::new(event_queries)),
+        purchase_ticket: Arc::new(PurchaseTicketUseCase::new(
+            unit_of_work,
+            events.clone(),
+            tickets.clone(),
+            Arc::new(InMemoryPaymentAttemptRepository::new()),
+            Arc::new(FixedPaymentGateway::new(
+                PaymentDecision::Approve,
+                TimeDelta::seconds(3),
+            )),
+            clock.clone(),
+        )),
     };
     let router = build_router(&deps).layer(from_fn_with_state(
         deps.authenticate_account.clone(),

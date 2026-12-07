@@ -17,9 +17,10 @@ use domain::account::{
 use domain::event::{EventQueries, EventRepository};
 use domain::shared::unit_of_work::UnitOfWork;
 use domain::system::SystemQueries;
-use domain::ticket::{TicketQueries, TicketRepository};
+use domain::ticket::{PaymentAttemptRepository, PaymentGateway, TicketQueries, TicketRepository};
 use infra::gateway::argon2_password_hasher_gateway::Argon2PasswordHasherGateway;
 use infra::gateway::random_session_token_gateway::RandomSessionTokenGateway;
+use infra::gateway::simulated_payment_gateway::SimulatedPaymentGateway;
 use infra::gateway::system_clock_gateway::SystemClockGateway;
 use infra::http::middleware::auth::authenticate;
 use infra::http::router::{HttpDeps, build_router};
@@ -31,10 +32,13 @@ use infra::queries::ticket::pg_ticket_queries::PgTicketQueries;
 use infra::repository::account::pg_session_repository::PgSessionRepository;
 use infra::repository::account::pg_user_repository::PgUserRepository;
 use infra::repository::event::pg_event_repository::PgEventRepository;
+use infra::repository::ticket::pg_payment_attempt_repository::PgPaymentAttemptRepository;
 use infra::repository::ticket::pg_ticket_repository::PgTicketRepository;
+use infra::worker::payment_answer_worker::run_payment_answer_worker;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 use usecase::account::authenticate_account::AuthenticateAccountUseCase;
@@ -50,8 +54,18 @@ use usecase::event::get_owned_event::GetOwnedEventUseCase;
 use usecase::event::list_owned_events::ListOwnedEventsUseCase;
 use usecase::event::publish_event::PublishEventUseCase;
 use usecase::system::check_health::CheckHealthUseCase;
+use usecase::ticket::apply_payment_answers::ApplyPaymentAnswersUseCase;
+use usecase::ticket::purchase_ticket::PurchaseTicketUseCase;
 
 use crate::config::{Command, Config};
+
+/// Purchases of one event wait for each other on its row while holding a
+/// connection, so the pool must cover a burst of them (the tests fire 30).
+const POOL_CONNECTIONS: u32 = 20;
+/// How often the worker looks for payment answers that fell due.
+const PAYMENT_WORKER_INTERVAL: Duration = Duration::from_millis(500);
+/// The most answers one worker run applies.
+const PAYMENT_WORKER_BATCH: usize = 100;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -65,7 +79,7 @@ async fn main() -> anyhow::Result<()> {
 
     // 2. Infrastructure clients
     let pool = PgPoolOptions::new()
-        .max_connections(10)
+        .max_connections(POOL_CONNECTIONS)
         .acquire_timeout(Duration::from_secs(3))
         .connect(&config.database_url)
         .await
@@ -98,7 +112,10 @@ async fn serve(config: &Config, pool: PgPool) -> anyhow::Result<()> {
     let events: Arc<dyn EventRepository> = Arc::new(PgEventRepository::new(pool.clone()));
     let event_queries: Arc<dyn EventQueries> = Arc::new(PgEventQueries::new(pool.clone()));
     let tickets: Arc<dyn TicketRepository> = Arc::new(PgTicketRepository::new(pool.clone()));
-    let ticket_queries: Arc<dyn TicketQueries> = Arc::new(PgTicketQueries::new(pool));
+    let ticket_queries: Arc<dyn TicketQueries> = Arc::new(PgTicketQueries::new(pool.clone()));
+    let attempts: Arc<dyn PaymentAttemptRepository> =
+        Arc::new(PgPaymentAttemptRepository::new(pool));
+    let gateway: Arc<dyn PaymentGateway> = Arc::new(SimulatedPaymentGateway::new());
     let hasher: Arc<dyn PasswordHasherGateway> = Arc::new(Argon2PasswordHasherGateway::new());
     let tokens: Arc<dyn SessionTokenGateway> = Arc::new(RandomSessionTokenGateway::new());
     let clock: Arc<dyn ClockGateway> = Arc::new(SystemClockGateway::new());
@@ -151,17 +168,31 @@ async fn serve(config: &Config, pool: PgPool) -> anyhow::Result<()> {
             clock.clone(),
         )),
         cancel_event: Arc::new(CancelEventUseCase::new(
-            unit_of_work,
-            events,
-            tickets,
-            clock,
+            unit_of_work.clone(),
+            events.clone(),
+            tickets.clone(),
+            clock.clone(),
         )),
         get_owned_event: Arc::new(GetOwnedEventUseCase::new(
             event_queries.clone(),
             ticket_queries,
         )),
         list_owned_events: Arc::new(ListOwnedEventsUseCase::new(event_queries)),
+        purchase_ticket: Arc::new(PurchaseTicketUseCase::new(
+            unit_of_work.clone(),
+            events.clone(),
+            tickets.clone(),
+            attempts.clone(),
+            gateway,
+            clock.clone(),
+        )),
     };
+    let payment_answers = Arc::new(ApplyPaymentAnswersUseCase::new(
+        unit_of_work.clone(),
+        tickets.clone(),
+        attempts,
+        clock.clone(),
+    ));
 
     // 6. HTTP
     let router = build_router(&deps)
@@ -171,14 +202,28 @@ async fn serve(config: &Config, pool: PgPool) -> anyhow::Result<()> {
         ))
         .layer(TraceLayer::new_for_http());
 
+    let (stop_worker, worker_stopped) = watch::channel(false);
+    let worker = tokio::spawn(run_payment_answer_worker(
+        payment_answers,
+        PAYMENT_WORKER_INTERVAL,
+        PAYMENT_WORKER_BATCH,
+        worker_stopped,
+    ));
+
     let listener = TcpListener::bind(("0.0.0.0", config.port))
         .await
         .with_context(|| format!("cannot bind port {}", config.port))?;
     tracing::info!(port = config.port, "listening");
     axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // The worker stops with the server; a send fails only if it is
+            // already gone.
+            let _ = stop_worker.send(true);
+        })
         .await
         .context("HTTP server failed")?;
+    worker.await.context("payment answer worker failed")?;
     tracing::info!("shut down cleanly");
     Ok(())
 }
