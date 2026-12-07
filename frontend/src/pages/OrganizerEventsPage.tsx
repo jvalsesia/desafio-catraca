@@ -95,7 +95,7 @@ function EventList({ events }: { events: EventPage }) {
             {items.map((event) => (
               <tr key={event.id}>
                 <td>{event.name}</td>
-                <td>{formatDateTime(event.startsAt)}</td>
+                <td className="nowrap">{formatDateTime(event.startsAt)}</td>
                 <td>{event.venue}</td>
                 <td>{statusLabel(event.status)}</td>
                 <td>
