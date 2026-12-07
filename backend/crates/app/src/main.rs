@@ -16,6 +16,7 @@ use domain::account::{
 };
 use domain::event::{EventQueries, EventRepository};
 use domain::shared::unit_of_work::UnitOfWork;
+use domain::storefront::StorefrontQueries;
 use domain::system::SystemQueries;
 use domain::ticket::{PaymentAttemptRepository, PaymentGateway, TicketQueries, TicketRepository};
 use infra::gateway::argon2_password_hasher_gateway::Argon2PasswordHasherGateway;
@@ -27,6 +28,7 @@ use infra::http::router::{HttpDeps, build_router};
 use infra::persistence::pg_unit_of_work::PgUnitOfWork;
 use infra::persistence::seed_runner::SqlSeedRunner;
 use infra::queries::event::pg_event_queries::PgEventQueries;
+use infra::queries::storefront::pg_storefront_queries::PgStorefrontQueries;
 use infra::queries::system::pg_system_queries::PgSystemQueries;
 use infra::queries::ticket::pg_ticket_queries::PgTicketQueries;
 use infra::repository::account::pg_session_repository::PgSessionRepository;
@@ -53,6 +55,9 @@ use usecase::event::edit_event::EditEventUseCase;
 use usecase::event::get_owned_event::GetOwnedEventUseCase;
 use usecase::event::list_owned_events::ListOwnedEventsUseCase;
 use usecase::event::publish_event::PublishEventUseCase;
+use usecase::storefront::browse_storefront_events::BrowseStorefrontEventsUseCase;
+use usecase::storefront::get_my_tickets::GetMyTicketsUseCase;
+use usecase::storefront::get_storefront_event::GetStorefrontEventUseCase;
 use usecase::system::check_health::CheckHealthUseCase;
 use usecase::ticket::apply_payment_answers::ApplyPaymentAnswersUseCase;
 use usecase::ticket::purchase_ticket::PurchaseTicketUseCase;
@@ -113,6 +118,8 @@ async fn serve(config: &Config, pool: PgPool) -> anyhow::Result<()> {
     let event_queries: Arc<dyn EventQueries> = Arc::new(PgEventQueries::new(pool.clone()));
     let tickets: Arc<dyn TicketRepository> = Arc::new(PgTicketRepository::new(pool.clone()));
     let ticket_queries: Arc<dyn TicketQueries> = Arc::new(PgTicketQueries::new(pool.clone()));
+    let storefront_queries: Arc<dyn StorefrontQueries> =
+        Arc::new(PgStorefrontQueries::new(pool.clone()));
     let attempts: Arc<dyn PaymentAttemptRepository> =
         Arc::new(PgPaymentAttemptRepository::new(pool));
     let gateway: Arc<dyn PaymentGateway> = Arc::new(SimulatedPaymentGateway::new());
@@ -186,6 +193,11 @@ async fn serve(config: &Config, pool: PgPool) -> anyhow::Result<()> {
             gateway,
             clock.clone(),
         )),
+        browse_storefront_events: Arc::new(BrowseStorefrontEventsUseCase::new(
+            storefront_queries.clone(),
+        )),
+        get_storefront_event: Arc::new(GetStorefrontEventUseCase::new(storefront_queries.clone())),
+        get_my_tickets: Arc::new(GetMyTicketsUseCase::new(storefront_queries)),
     };
     let payment_answers = Arc::new(ApplyPaymentAnswersUseCase::new(
         unit_of_work.clone(),

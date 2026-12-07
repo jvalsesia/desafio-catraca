@@ -17,6 +17,7 @@ use infra::http::middleware::auth::authenticate;
 use infra::http::router::{HttpDeps, build_router};
 use infra::persistence::in_memory_unit_of_work::InMemoryUnitOfWork;
 use infra::queries::event::in_memory_event_queries::InMemoryEventQueries;
+use infra::queries::storefront::in_memory_storefront_queries::InMemoryStorefrontQueries;
 use infra::queries::system::in_memory_system_queries::InMemorySystemQueries;
 use infra::queries::ticket::in_memory_ticket_queries::InMemoryTicketQueries;
 use infra::repository::account::in_memory_session_repository::InMemorySessionRepository;
@@ -36,6 +37,9 @@ use usecase::event::edit_event::EditEventUseCase;
 use usecase::event::get_owned_event::GetOwnedEventUseCase;
 use usecase::event::list_owned_events::ListOwnedEventsUseCase;
 use usecase::event::publish_event::PublishEventUseCase;
+use usecase::storefront::browse_storefront_events::BrowseStorefrontEventsUseCase;
+use usecase::storefront::get_my_tickets::GetMyTicketsUseCase;
+use usecase::storefront::get_storefront_event::GetStorefrontEventUseCase;
 use usecase::system::check_health::CheckHealthUseCase;
 use usecase::ticket::purchase_ticket::PurchaseTicketUseCase;
 
@@ -62,6 +66,10 @@ pub fn assemble(status: DatabaseStatus) -> Parts {
     let event_queries = Arc::new(InMemoryEventQueries::new(events.clone()));
     let tickets = Arc::new(InMemoryTicketRepository::new());
     let ticket_queries = Arc::new(InMemoryTicketQueries::new(tickets.clone()));
+    let storefront_queries = Arc::new(InMemoryStorefrontQueries::new(
+        events.clone(),
+        tickets.clone(),
+    ));
     let deps = HttpDeps {
         check_health: Arc::new(CheckHealthUseCase::new(Arc::new(
             InMemorySystemQueries::new(status),
@@ -131,6 +139,11 @@ pub fn assemble(status: DatabaseStatus) -> Parts {
             )),
             clock.clone(),
         )),
+        browse_storefront_events: Arc::new(BrowseStorefrontEventsUseCase::new(
+            storefront_queries.clone(),
+        )),
+        get_storefront_event: Arc::new(GetStorefrontEventUseCase::new(storefront_queries.clone())),
+        get_my_tickets: Arc::new(GetMyTicketsUseCase::new(storefront_queries)),
     };
     let router = build_router(&deps).layer(from_fn_with_state(
         deps.authenticate_account.clone(),
